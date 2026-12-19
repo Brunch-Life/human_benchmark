@@ -1,0 +1,681 @@
+version: "2.0.0"
+title: "Human Benchmark v2 · 具身智能博士生涯能力诊断图谱"
+description: "面向具身智能初学者及整个博士阶段成长的 64 节点细粒度知识图谱：以具身智能 16 个核心考点为主线，关联数学与 PyTorch、ML/DL、LLM/VLM、强化学习、生成与世界模型、AI Infra 六大支撑领域。"
+
+domains:
+  - id: embodied_ai
+    name: 具身智能与机器人
+    short_name: 具身智能
+    color: "#e11d48"
+    description: 坐标系变换、旋转表征、正逆运动学、观测/动作空间、PD/阻抗控制、足式运动控制、3D 感知、BC/ACT/Diffusion Policy、VLA 架构与微调、快慢系统、Sim-to-Real 及遥操作数据飞轮。
+  - id: rl
+    name: 强化学习
+    short_name: 强化学习
+    color: "#059669"
+    description: MDP 与 Bellman 算子、致命三要素、DQN/价值估计、Policy Gradient 与 GAE、TRPO/PPO、SAC/TD3 连续控制、Offline RL 与 MBRL。
+  - id: math_code
+    name: 数学基础与代码手撕
+    short_name: 数学/代码
+    color: "#4f46e5"
+    description: 线性代数与 SVD、矩阵微积分、概率与信息论、蒙特卡洛估计、优化动力学、数值稳定性、PyTorch Autograd 与张量广播手撕。
+  - id: ml_dl
+    name: 机器学习与深度学习基础
+    short_name: ML/DL 基础
+    color: "#0284c7"
+    description: 泛化与正则化、对比/度量损失、归一化与残差动力学、归纳偏置、初始化与激活、LR 调度与 Warmup、混合精度与训练排障。
+  - id: gen_world
+    name: 生成模型与世界模型
+    short_name: 生成/世界模型
+    color: "#d97706"
+    description: VAE/VQ-VAE、DDPM 与 Score Matching、采样器与参数化、CFG 条件引导、Flow Matching、视频自回归/扩散、世界模型架构与具身世界仿真。
+  - id: llm_vlm
+    name: 大语言模型与多模态
+    short_name: LLM/VLM
+    color: "#7c3aed"
+    description: 注意力变体 (MHA/GQA/MLA)、RoPE 与长上下文、MoE 路由、预训练与 Scaling Law、SFT 机制、RLHF/DPO、GRPO/RLVR 与 VLM Agent。
+  - id: ai_infra
+    name: AI Infra 与训练推理系统
+    short_name: AI Infra
+    color: "#0f766e"
+    description: 显存解剖学、DP/ZeRO/FSDP、3D 并行、Roofline 与 KV Cache、FlashAttention、投机解码与 Continuous Batching、量化及端侧 Orin 部署。
+
+nodes:
+  # ==================== 1. embodied_ai (16) ====================
+  - id: emb_frames_se3
+    domain_id: embodied_ai
+    cluster: 空间几何与运动学
+    title: 坐标系变换链与 SE(3) 齐次矩阵
+    description: 世界系/基座系/末端系/相机系刚体变换矩阵连乘方向、逆变换解析形式与 Eye-in-Hand / Eye-to-Hand 手眼标定。
+    key_keywords: ["SE(3)", "Transform Chain", "Eye-in-Hand", "Eye-to-Hand", "Homogeneous"]
+    prerequisites:
+      - mc_linalg_svd
+
+  - id: emb_rotations_quat_6d
+    domain_id: embodied_ai
+    cluster: 空间几何与运动学
+    title: 三维旋转表征与连续性 (Euler / Quat / 6D)
+    description: 欧拉角万向锁、四元数双重覆盖 (q 与 -q) 连续性损失问题、轴角与 Zhou 6D Gram-Schmidt 连续旋转表征。
+    key_keywords: ["SO(3)", "Gimbal Lock", "Quaternion Double Cover", "6D Rotation", "Gram-Schmidt"]
+    prerequisites:
+      - emb_frames_se3
+      - mc_linalg_svd
+
+  - id: emb_fk_ik_jacobian
+    domain_id: embodied_ai
+    cluster: 空间几何与运动学
+    title: 正逆运动学 (FK/IK) 与雅可比奇异性
+    description: 关节空间到末端笛卡尔空间的 FK/IK 映射、几何雅可比速度关系、奇异构型关节速度激增与阻尼最小二乘 (DLS) IK。
+    key_keywords: ["FK/IK", "Manipulator Jacobian", "Singularity", "DLS", "Null Space"]
+    prerequisites:
+      - emb_frames_se3
+      - emb_rotations_quat_6d
+      - mc_matrix_calc
+
+  - id: emb_action_observation_spaces
+    domain_id: embodied_ai
+    cluster: 空间几何与运动学
+    title: 具身观测与动作空间设计
+    description: Joint Pos/Vel/Torque 与 Delta/Abs EEF Pose 动作空间权衡、第三人称与腕部相机互补性、动作与状态归一化。
+    key_keywords: ["Delta EEF", "Joint Position", "Wrist Camera", "qpos", "Normalization"]
+    prerequisites:
+      - emb_frames_se3
+      - emb_rotations_quat_6d
+
+  - id: emb_pd_pid_servo
+    domain_id: embodied_ai
+    cluster: 底层控制与物理交互
+    title: 关节伺服与 PD/PID 控制环
+    description: 刚度 Kp 与阻尼 Kd 调参导致的震荡/稳态误差/软塌现象、低频策略输出与高频底层伺服间的插值衔接。
+    key_keywords: ["PD Control", "PID", "Stiffness", "Damping", "Servo Frequency"]
+    prerequisites:
+      - emb_fk_ik_jacobian
+
+  - id: emb_impedance_contact
+    domain_id: embodied_ai
+    cluster: 底层控制与物理交互
+    title: 接触动力学与柔顺/阻抗控制
+    description: 插孔/擦拭等富接触任务中高刚度位置控制顶死病理、阻抗/导纳柔顺交互原理与力控安全边界。
+    key_keywords: ["Impedance Control", "Admittance", "Compliance", "Contact-Rich", "Force"]
+    prerequisites:
+      - emb_pd_pid_servo
+      - emb_fk_ik_jacobian
+
+  - id: emb_locomotion_mpc_wbc
+    domain_id: embodied_ai
+    cluster: 底层控制与物理交互
+    title: 足式/全身运动控制基础 (MPC / WBC)
+    description: 模型预测控制 (MPC) 与 RL 步态控制的优劣互补、全身协调控制 (WBC) 及人形遥操作动作重定向 (Retargeting)。
+    key_keywords: ["MPC", "WBC", "Locomotion", "Retargeting", "Whole-Body"]
+    prerequisites:
+      - emb_pd_pid_servo
+      - rl_trpo_ppo
+
+  - id: emb_3d_spatial_perception
+    domain_id: embodied_ai
+    cluster: 三维感知与空间表征
+    title: 具身三维感知与空间表征
+    description: 相机内参 K 与深度反投影点云、RGB-D 在透明/反光物体上的噪声缺失、多视角 2D 特征与 3D 点云/体素策略表征权衡。
+    key_keywords: ["Pinhole", "Point Cloud", "RGB-D", "Voxel", "Spatial Policy"]
+    prerequisites:
+      - emb_frames_se3
+      - ml_arch_inductive
+
+  - id: emb_bc_dagger_shift
+    domain_id: embodied_ai
+    cluster: 模仿学习与生成式策略
+    title: 行为克隆 (BC) 复合误差与交互纠偏
+    description: 单步 BC 误差随步长二次积累 (Covariate Shift)、非马尔可夫犹豫停顿现象及 DAgger 闭环交互纠偏思想。
+    key_keywords: ["Behavior Cloning", "Covariate Shift", "DAgger", "Compounding Error"]
+    prerequisites:
+      - emb_action_observation_spaces
+      - ml_generalization_reg
+
+  - id: emb_act_chunking_cvae
+    domain_id: embodied_ai
+    cluster: 模仿学习与生成式策略
+    title: ACT 动作分块与时序集成
+    description: Action Chunking 预测窗口 k 对非马尔可夫与抖动的缓解、CVAE 风格潜变量 z 解决多模态平均、Temporal Ensembling 指数加权融合。
+    key_keywords: ["ACT", "Action Chunking", "CVAE", "Temporal Ensembling"]
+    prerequisites:
+      - emb_bc_dagger_shift
+      - gw_vae_vq
+
+  - id: emb_diffusion_flow_policy
+    domain_id: embodied_ai
+    cluster: 模仿学习与生成式策略
+    title: 扩散策略与流匹配动作头
+    description: 多峰轨迹下 MSE 平均撞墙崩溃机理、1D-CNN/Transformer 去噪结构与 Receding Horizon (Tp/Ta) 延迟-闭环折中。
+    key_keywords: ["Diffusion Policy", "Flow Policy", "Multimodality", "Receding Horizon"]
+    prerequisites:
+      - emb_bc_dagger_shift
+      - emb_act_chunking_cvae
+      - gw_flow_matching
+
+  - id: emb_vla_token_arch
+    domain_id: embodied_ai
+    cluster: VLA、快慢系统与数据飞轮
+    title: VLA 离散与连续架构演进 (RT-2 / OpenVLA / π0)
+    description: 离散 Bin 动作 Token 量化与自回归解码延迟、FAST DCT 频域动作压缩及 π0 Flow Matching 独立动作专家设计。
+    key_keywords: ["RT-2", "OpenVLA", "pi0", "FAST Tokenizer", "Action Expert"]
+    prerequisites:
+      - llm_vlm_agents
+      - gw_flow_matching
+      - emb_diffusion_flow_policy
+
+  - id: emb_vla_finetune_grounding
+    domain_id: embodied_ai
+    cluster: VLA、快慢系统与数据飞轮
+    title: VLA 微调与空间语义接地
+    description: 跨本体动作空间对齐与重归一化、冻结/微调视觉编码器权衡、空间指代幻觉与 Affordance 接地策略。
+    key_keywords: ["Cross-Embodiment", "Grounding", "Affordance", "VLA Finetune", "LoRA"]
+    prerequisites:
+      - emb_vla_token_arch
+      - emb_3d_spatial_perception
+      - llm_sft_mechanics
+
+  - id: emb_sys12_async_control
+    domain_id: embodied_ai
+    cluster: VLA、快慢系统与数据飞轮
+    title: 快慢双系统 (System 1/2) 与异步控制拼接
+    description: 低频语义规划 (1-5Hz) 与高频动作执行 (50-200Hz) 解耦、接口形式选择及推理延迟下新旧 Action Chunk 时间戳对齐。
+    key_keywords: ["System 1/2", "Async Inference", "Subgoal", "Chunk Alignment", "RTC"]
+    prerequisites:
+      - emb_vla_token_arch
+      - emb_pd_pid_servo
+
+  - id: emb_sim2real_dr_rma
+    domain_id: embodied_ai
+    cluster: VLA、快慢系统与数据飞轮
+    title: Sim-to-Real 迁移、域随机化与特权蒸馏
+    description: 执行器动力学/接触延迟 Reality Gap、过度 DR 保守退化、非对称 Actor-Critic 及 RMA Teacher-Student 特权蒸馏。
+    key_keywords: ["Sim-to-Real", "Domain Randomization", "Privileged Info", "RMA", "System ID"]
+    prerequisites:
+      - emb_impedance_contact
+      - rl_trpo_ppo
+
+  - id: emb_teleop_data_flywheel
+    domain_id: embodied_ai
+    cluster: VLA、快慢系统与数据飞轮
+    title: 遥操作采集、数据清洗与评测基准
+    description: 主从臂/VR/UMI 数据采集特性、相机与关节时间戳对齐、犹豫停顿帧清洗及 LIBERO/CALVIN 与真机闭环评测协议。
+    key_keywords: ["Teleoperation", "UMI", "Timestamp Sync", "LIBERO", "Data Curation"]
+    prerequisites:
+      - emb_bc_dagger_shift
+      - emb_action_observation_spaces
+
+  # ==================== 2. math_code (8) ====================
+  - id: mc_linalg_svd
+    domain_id: math_code
+    cluster: 数学核心
+    title: 线性代数、SVD 与低秩结构
+    description: 特征分解、奇异值分解、条件数、正交投影与低秩近似 (LoRA / PCA) 的几何与数值意义。
+    key_keywords: ["SVD", "Condition Number", "Eckart-Young", "LoRA", "Rank"]
+    prerequisites: []
+
+  - id: mc_matrix_calc
+    domain_id: math_code
+    cluster: 数学核心
+    title: 矩阵微积分与 Jacobian/Hessian 传播
+    description: 标量/向量对矩阵求导、VJP/JVP 方向导数、Jacobian 奇异值与梯度病态缩放。
+    key_keywords: ["Jacobian", "VJP", "JVP", "Hessian", "Chain Rule"]
+    prerequisites:
+      - mc_linalg_svd
+
+  - id: mc_prob_info
+    domain_id: math_code
+    cluster: 数学核心
+    title: 概率论、KL/ELBO 与信息论
+    description: 前向/反向 KL 的 mode-covering 与 mode-seeking 差异、交叉熵、互信息及变分下界 ELBO 推导。
+    key_keywords: ["KL Divergence", "ELBO", "Entropy", "Mutual Information", "MAP/MLE"]
+    prerequisites: []
+
+  - id: mc_sampling_mc
+    domain_id: math_code
+    cluster: 数学核心
+    title: 采样、重参数化与蒙特卡洛方差缩减
+    description: 重要性采样 (IS)、重参数化技巧 (rsample vs sample)、Score Function 估计器与 Control Variates。
+    key_keywords: ["Importance Sampling", "Reparameterization", "REINFORCE", "Variance Reduction"]
+    prerequisites:
+      - mc_prob_info
+
+  - id: mc_optim_dynamics
+    domain_id: math_code
+    cluster: 优化与数值
+    title: 优化动力学 (SGD / Momentum / AdamW)
+    description: 病态曲率、二阶曲率自适应、解耦权重衰减 (Decoupled Weight Decay) 与动量状态估计偏差修正。
+    key_keywords: ["AdamW", "Weight Decay", "Momentum", "Curvature", "Bias Correction"]
+    prerequisites:
+      - mc_matrix_calc
+
+  - id: mc_numerical_stab
+    domain_id: math_code
+    cluster: 优化与数值
+    title: 数值稳定性与浮点表示 (LogSumExp / FP16 / BF16)
+    description: FP32/FP16/BF16/FP8 动态范围与尾数精度、LogSumExp 技巧、Softplus/Sigmoid 下溢与除零/NaN 防护。
+    key_keywords: ["LogSumExp", "BF16", "FP16", "Underflow", "EPS"]
+    prerequisites: []
+
+  - id: mc_pytorch_autograd
+    domain_id: math_code
+    cluster: PyTorch 手撕
+    title: PyTorch Autograd 机制与计算图陷阱
+    description: in-place 操作版本计数器、detach vs no_grad vs inference_mode、.numpy() 断梯度与计算图显存泄漏。
+    key_keywords: ["Autograd", "Version Counter", "detach", "no_grad", "retain_graph"]
+    prerequisites:
+      - mc_matrix_calc
+
+  - id: mc_tensor_broadcast_attention
+    domain_id: math_code
+    cluster: PyTorch 手撕
+    title: 张量广播、Stride/View 与手撕 Attention 陷阱
+    description: 隐式广播 Bug、因果 Mask 布尔方向与 -inf/NaN、einops/einsum 维度对齐与 contiguous 内存视图。
+    key_keywords: ["Broadcasting", "Causal Mask", "view", "contiguous", "einsum"]
+    prerequisites:
+      - mc_pytorch_autograd
+      - mc_numerical_stab
+
+  # ==================== 3. ml_dl (8) ====================
+  - id: ml_generalization_reg
+    domain_id: ml_dl
+    cluster: 学习理论与损失
+    title: 泛化误差、偏差-方差与正则化
+    description: 数据泄漏 (轨迹帧随机划分)、双下降、标签平滑、Dropout 训练/推理缩放与权重衰减正则化。
+    key_keywords: ["Bias-Variance", "Data Leakage", "Label Smoothing", "Dropout", "Overfitting"]
+    prerequisites:
+      - mc_prob_info
+
+  - id: ml_loss_contrastive
+    domain_id: ml_dl
+    cluster: 学习理论与损失
+    title: 损失函数设计与对比学习 (InfoNCE / Focal)
+    description: MSE vs Smooth L1 vs Cross-Entropy、InfoNCE 温度系数、CLIP 对称对比损失与表征坍塌预防。
+    key_keywords: ["InfoNCE", "CLIP", "Temperature", "Smooth L1", "Collapse"]
+    prerequisites:
+      - mc_prob_info
+      - mc_numerical_stab
+
+  - id: ml_norm_residual
+    domain_id: ml_dl
+    cluster: 架构与动力学
+    title: 归一化与残差信号传播 (LN / RMSNorm / Pre-LN)
+    description: BatchNorm vs LayerNorm vs RMSNorm 在小 Batch 策略中的差异、Pre-LN vs Post-LN 与残差高速路。
+    key_keywords: ["RMSNorm", "Pre-LN", "Post-LN", "BatchNorm", "Residual Scaling"]
+    prerequisites:
+      - mc_matrix_calc
+      - mc_numerical_stab
+
+  - id: ml_arch_inductive
+    domain_id: ml_dl
+    cluster: 架构与动力学
+    title: 网络架构归纳偏置与具身增强 (CNN / ViT / SSM)
+    description: 平移等变性、全局注意力二次复杂度、空间增强对抓取坐标的破坏与 SSM 线性递推权衡。
+    key_keywords: ["Inductive Bias", "ViT", "CNN", "Data Augmentation", "SSM"]
+    prerequisites:
+      - mc_linalg_svd
+
+  - id: ml_init_activations
+    domain_id: ml_dl
+    cluster: 架构与动力学
+    title: 权重初始化与现代激活函数 (Kaiming / SwiGLU)
+    description: 前反向方差保持、输出头 tanh 饱和与动作范围匹配、GELU/SiLU/SwiGLU 门控与参数对齐。
+    key_keywords: ["Kaiming", "Xavier", "SwiGLU", "tanh Saturation", "Variance Preservation"]
+    prerequisites:
+      - mc_matrix_calc
+
+  - id: ml_lr_schedules_warmup
+    domain_id: ml_dl
+    cluster: 训练工程
+    title: 学习率调度、Warmup 与 Batch Size 缩放
+    description: Adam 二阶矩初始噪声与 Warmup、Cosine/WSD 调度、梯度累积等效性与调度器步数对齐。
+    key_keywords: ["Warmup", "Cosine Decay", "WSD", "Gradient Accumulation", "Batch Size"]
+    prerequisites:
+      - mc_optim_dynamics
+
+  - id: ml_mixed_precision
+    domain_id: ml_dl
+    cluster: 训练工程
+    title: 混合精度训练 (AMP / Loss Scaling / Master Weights)
+    description: FP16 动态 Loss Scaling、BF16 无需 Scaling 原因、FP32 主权重更新与舍入消失。
+    key_keywords: ["AMP", "Loss Scaling", "Master Weights", "BF16", "Swamping"]
+    prerequisites:
+      - mc_numerical_stab
+      - mc_optim_dynamics
+
+  - id: ml_training_debugging
+    domain_id: ml_dl
+    cluster: 训练工程
+    title: 训练异常诊断与梯度病理排障
+    description: Loss Spike、梯度爆炸/消失、动作未归一化导致 Loss 不降、Eval/Train 模式错配与不可复现排查。
+    key_keywords: ["Loss Spike", "Gradient Clipping", "model.eval", "Normalization", "Reproducibility"]
+    prerequisites:
+      - ml_norm_residual
+      - ml_lr_schedules_warmup
+      - ml_mixed_precision
+
+  # ==================== 4. llm_vlm (8) ====================
+  - id: llm_attention_variants
+    domain_id: llm_vlm
+    cluster: 架构与预训练
+    title: 注意力架构演进 (MHA / MQA / GQA / MLA)
+    description: 缩放点积注意力直觉、KV Head 共享对带宽的影响、MLA 低秩联合 KV 压缩与解耦 RoPE。
+    key_keywords: ["GQA", "MQA", "MLA", "KV Compression", "Decoupled RoPE"]
+    prerequisites:
+      - mc_linalg_svd
+      - mc_tensor_broadcast_attention
+
+  - id: llm_rope_context
+    domain_id: llm_vlm
+    cluster: 架构与预训练
+    title: 位置编码与长上下文外推 (RoPE / YaRN / NTK)
+    description: 位置编码必要性、RoPE 相对距离内积性质、高频/低频外推失真与 NTK-aware / YaRN 缩放。
+    key_keywords: ["RoPE", "YaRN", "NTK-aware", "ALiBi", "Length Extrapolation"]
+    prerequisites:
+      - mc_linalg_svd
+      - llm_attention_variants
+
+  - id: llm_moe_routing
+    domain_id: llm_vlm
+    cluster: 架构与预训练
+    title: 稀疏 MoE 路由、负载均衡与训练稳定性
+    description: 总参数与激活参数区别、Top-k 路由、负载均衡损失与无辅助损失动态偏置、Capacity Factor 与 Z-loss。
+    key_keywords: ["MoE", "Router Z-loss", "Aux-Loss-Free", "Load Balancing", "Shared Expert"]
+    prerequisites:
+      - ml_norm_residual
+      - ml_training_debugging
+
+  - id: llm_pretrain_scaling
+    domain_id: llm_vlm
+    cluster: 架构与预训练
+    title: 预训练目标、Tokenizer 与 Scaling Laws
+    description: BPE 分词与 Next-Token Prediction、Chinchilla 计算最优与推理最优过训练、Packing 跨文档隔离。
+    key_keywords: ["Chinchilla", "Over-training", "BPE", "Packing", "Scaling Law"]
+    prerequisites:
+      - ml_generalization_reg
+      - ml_lr_schedules_warmup
+
+  - id: llm_sft_mechanics
+    domain_id: llm_vlm
+    cluster: 后训练与对齐
+    title: SFT、Loss Masking 与高效微调 (LoRA / DoRA)
+    description: Prompt Token 掩码 (ignore_index=-100)、Packing 权重归一、LoRA 低秩微调与 rsLoRA 缩放。
+    key_keywords: ["SFT", "Loss Masking", "LoRA", "rsLoRA", "Catastrophic Forgetting"]
+    prerequisites:
+      - mc_linalg_svd
+      - llm_pretrain_scaling
+
+  - id: llm_rlhf_ppo_dpo
+    domain_id: llm_vlm
+    cluster: 后训练与对齐
+    title: 偏好对齐机理 (RLHF / PPO / DPO / SimPO)
+    description: 奖励建模直觉、DPO 闭式解与隐式 KL 约束、长度偏置 (Length Exploitation) 与分布偏移。
+    key_keywords: ["RLHF", "DPO", "Bradley-Terry", "KL Penalty", "Length Bias"]
+    prerequisites:
+      - mc_prob_info
+      - llm_sft_mechanics
+      - rl_trpo_ppo
+
+  - id: llm_grpo_rlvr
+    domain_id: llm_vlm
+    cluster: 后训练与对齐
+    title: 可验证奖励与推理强化学习 (GRPO / RLVR)
+    description: Group Relative Advantage 免 Critic 开销、Std 归一化难度偏置、k3 KL 估计器与熵坍塌治理。
+    key_keywords: ["GRPO", "RLVR", "Dr. GRPO", "Entropy Collapse", "k3 KL"]
+    prerequisites:
+      - llm_rlhf_ppo_dpo
+      - rl_pg_gae
+      - rl_trpo_ppo
+
+  - id: llm_vlm_agents
+    domain_id: llm_vlm
+    cluster: 多模态与智能体
+    title: VLM 跨模态融合与多步 Agent 误差控制
+    description: ViT 切 Patch 与 Projector 对齐、AnyRes 动态切图、空间定位幻觉与多步 Agent 误差累积控制。
+    key_keywords: ["VLM", "AnyRes", "Projector", "Hallucination", "Agent Loop"]
+    prerequisites:
+      - ml_loss_contrastive
+      - ml_arch_inductive
+      - llm_sft_mechanics
+
+  # ==================== 5. rl (8) ====================
+  - id: rl_mdp_bellman
+    domain_id: rl
+    cluster: 理论基石
+    title: MDP、Bellman 算子与折扣收缩性
+    description: 状态/动作价值函数、折扣因子 γ 视界直觉、Bellman 期望与最优算子、γ-压缩映射与 POMDP。
+    key_keywords: ["MDP", "Bellman", "Contraction Mapping", "POMDP", "Discount Factor"]
+    prerequisites:
+      - mc_prob_info
+
+  - id: rl_offpolicy_triad
+    domain_id: rl
+    cluster: 理论基石
+    title: On/Off-policy 差异与致命三要素 (Deadly Triad)
+    description: 数据复用效率差异、函数近似 + 自举 + 离策略更新发散机理与 Importance Sampling 截断。
+    key_keywords: ["On-policy", "Off-policy", "Deadly Triad", "Bootstrapping", "Replay Buffer"]
+    prerequisites:
+      - rl_mdp_bellman
+      - mc_sampling_mc
+
+  - id: rl_value_dqn
+    domain_id: rl
+    cluster: 价值与策略梯度
+    title: 价值学习与 DQN 稳定化技巧
+    description: 过估计偏差、Double DQN 解耦、Target Network 滞后与 Gymnasium terminated/truncated 掩码区别。
+    key_keywords: ["DQN", "Double DQN", "Overestimation", "Truncated vs Terminated"]
+    prerequisites:
+      - rl_mdp_bellman
+      - rl_offpolicy_triad
+
+  - id: rl_pg_gae
+    domain_id: rl
+    cluster: 价值与策略梯度
+    title: Policy Gradient 定理、Baseline 与 GAE
+    description: 策略梯度降方差 Baseline V(s) 条件、Log-Derivative 技巧与 GAE 偏差-方差权衡。
+    key_keywords: ["Policy Gradient", "Baseline", "GAE", "Advantage", "Variance"]
+    prerequisites:
+      - rl_mdp_bellman
+      - mc_sampling_mc
+
+  - id: rl_trpo_ppo
+    domain_id: rl
+    cluster: 价值与策略梯度
+    title: TRPO 与 PPO 裁剪机制深挖
+    description: PPO-Clip 防止步子过大崩溃的几何机理、KL 约束早停、Value 损失与 Advantage 归一化。
+    key_keywords: ["TRPO", "PPO", "Clip Objective", "KL Divergence", "Fisher Matrix"]
+    prerequisites:
+      - rl_pg_gae
+      - mc_optim_dynamics
+
+  - id: rl_continuous_sac_td3
+    domain_id: rl
+    cluster: 连续控制与离线
+    title: 连续控制 Actor-Critic (TD3 / SAC)
+    description: 连续动作高斯策略、最大熵正则探索、Clipped Double-Q、延迟更新与 tanh 雅可比对数概率修正。
+    key_keywords: ["SAC", "TD3", "Max-Entropy", "tanh Jacobian", "Double-Q"]
+    prerequisites:
+      - rl_value_dqn
+      - rl_pg_gae
+      - mc_sampling_mc
+
+  - id: rl_offline_cql_iql
+    domain_id: rl
+    cluster: 连续控制与离线
+    title: Offline RL 与外推分布偏移 (CQL / IQL / AWAC)
+    description: 离线遥操作数据直接跑朴素 Q-learning 崩溃原因 (OOD 虚假高估)、CQL 保守下界与 IQL Expectile 回归。
+    key_keywords: ["Offline RL", "OOD Action", "CQL", "IQL", "Expectile Regression"]
+    prerequisites:
+      - rl_offpolicy_triad
+      - rl_continuous_sac_td3
+
+  - id: rl_reward_exploration_mbrl
+    domain_id: rl
+    cluster: 奖励与规划
+    title: 奖励塑形、探索与 Model-Based RL
+    description: 稠密距离奖励 Reward Hacking 刷分机理、PBRS 不变性、稀疏奖励探索与 MBRL 复合模型误差。
+    key_keywords: ["PBRS", "Reward Hacking", "MBRL", "Compounding Error", "Exploration"]
+    prerequisites:
+      - rl_mdp_bellman
+      - rl_trpo_ppo
+
+  # ==================== 6. gen_world (8) ====================
+  - id: gw_vae_vq
+    domain_id: gen_world
+    cluster: 隐空间与扩散基础
+    title: VAE、VQ-VAE 与潜空间表征瓶颈
+    description: ELBO 重构与 KL 权衡 (呼应 ACT 潜变量 z)、Posterior Collapse、STE 与 Codebook 坍塌治理。
+    key_keywords: ["VAE", "VQ-VAE", "Posterior Collapse", "STE", "Codebook"]
+    prerequisites:
+      - mc_prob_info
+      - mc_sampling_mc
+
+  - id: gw_ddpm_score
+    domain_id: gen_world
+    cluster: 隐空间与扩散基础
+    title: DDPM、Score Matching 与 SDE 统一视角
+    description: 前向加噪核、噪声预测 ε_θ 损失与去噪直觉、Score Matching 等价性与概率流 ODE。
+    key_keywords: ["DDPM", "Score Matching", "DSM", "SDE", "Probability Flow ODE"]
+    prerequisites:
+      - mc_prob_info
+      - mc_matrix_calc
+
+  - id: gw_sampling_prediction
+    domain_id: gen_world
+    cluster: 扩散与流匹配
+    title: 采样加速与参数化 (DDIM / v-prediction / Min-SNR)
+    description: 机器人部署为何用 DDIM 加速 DDPM、v-prediction 与 Zero Terminal SNR、Min-SNR 权重。
+    key_keywords: ["DDIM", "v-prediction", "Zero Terminal SNR", "Min-SNR", "ODE Solver"]
+    prerequisites:
+      - gw_ddpm_score
+
+  - id: gw_cfg_conditioning
+    domain_id: gen_world
+    cluster: 扩散与流匹配
+    title: CFG 条件引导与多模态分布保真
+    description: 条件特征注入方式 (FiLM/Cross-Attn)、CFG 无分类器引导强度过高的过饱和/僵硬副作用。
+    key_keywords: ["CFG", "Guidance Scale", "FiLM", "Condition Dropout"]
+    prerequisites:
+      - gw_ddpm_score
+      - ml_generalization_reg
+
+  - id: gw_flow_matching
+    domain_id: gen_world
+    cluster: 扩散与流匹配
+    title: Flow Matching、Rectified Flow 与 DiT
+    description: 条件速度场回归目标 (直线传输 v = x1 - x0)、Euler 积分采样与 DiT adaLN-Zero 结构 (呼应 π0)。
+    key_keywords: ["Flow Matching", "Rectified Flow", "DiT", "adaLN-Zero", "Velocity Field"]
+    prerequisites:
+      - gw_ddpm_score
+      - gw_sampling_prediction
+
+  - id: gw_video_autoregressive
+    domain_id: gen_world
+    cluster: 视频与世界模型
+    title: 视频生成架构与时空一致性 (3D VAE / AR+Diff)
+    description: Causal 3D VAE 时空压缩、帧间一致性、Teacher Forcing 暴露偏差与长视频自回归漂移。
+    key_keywords: ["3D VAE", "Video Diffusion", "Exposure Bias", "Drift", "RoPE-3D"]
+    prerequisites:
+      - gw_vae_vq
+      - gw_flow_matching
+      - llm_rope_context
+
+  - id: gw_world_model_arch
+    domain_id: gen_world
+    cluster: 视频与世界模型
+    title: 世界模型架构 (RSSM / JEPA / Action-Conditioned)
+    description: 世界模型与直接策略的区别、像素预测 vs 潜空间预测 (JEPA)、Dreamer RSSM 确定+随机状态。
+    key_keywords: ["RSSM", "Dreamer", "JEPA", "World Model", "Latent Rollout"]
+    prerequisites:
+      - gw_vae_vq
+      - rl_reward_exploration_mbrl
+      - gw_video_autoregressive
+
+  - id: gw_embodied_world_sim
+    domain_id: gen_world
+    cluster: 视频与世界模型
+    title: 物理世界模型与具身策略评估/规划
+    description: 生成式视频世界模型评测抓取策略的穿模/物理失真局限、逆动力学 (IDM) 伪标签与闭环漂移。
+    key_keywords: ["Physics Consistency", "Inverse Dynamics", "Closed-loop Eval", "World Simulator"]
+    prerequisites:
+      - gw_world_model_arch
+      - emb_impedance_contact
+
+  # ==================== 7. ai_infra (8) ====================
+  - id: inf_memory_anatomy
+    domain_id: ai_infra
+    cluster: 显存与分布式训练
+    title: GPU 显存解剖学与激活重计算
+    description: 显存四大组成 (权重/梯度/Adam状态/激活值)、调小 Batch/梯度累积/Activation Checkpointing 各自省哪块。
+    key_keywords: ["16B/param", "Activation Checkpointing", "Peak Memory", "OOM"]
+    prerequisites:
+      - ml_mixed_precision
+      - mc_optim_dynamics
+
+  - id: inf_dp_zero_fsdp
+    domain_id: ai_infra
+    cluster: 显存与分布式训练
+    title: DDP、ZeRO 1/2/3 与 FSDP 通信机制
+    description: DP vs DDP vs FSDP 核心差异、ZeRO 切分粒度、AllGather/ReduceScatter 通信量与计算重叠。
+    key_keywords: ["DDP", "ZeRO-3", "FSDP", "AllGather", "ReduceScatter"]
+    prerequisites:
+      - inf_memory_anatomy
+
+  - id: inf_3d_parallelism
+    domain_id: ai_infra
+    cluster: 显存与分布式训练
+    title: 3D 并行 (TP / PP / CP) 与 Bubble 分析
+    description: 单卡装不下模型时 TP/PP/CP 的直观分工、AllReduce 通信与 Pipeline Bubble 比例分析。
+    key_keywords: ["Tensor Parallel", "Pipeline Bubble", "1F1B", "Context Parallel", "NVLink"]
+    prerequisites:
+      - inf_dp_zero_fsdp
+      - llm_attention_variants
+
+  - id: inf_roofline_kvcache
+    domain_id: ai_infra
+    cluster: 推理与系统优化
+    title: Roofline 模型与 Prefill/Decode KV Cache
+    description: Prefill vs Decode 瓶颈差异、算术强度与多相机视觉 Token 暴增引起的 KV Cache 显存计算。
+    key_keywords: ["Roofline", "Arithmetic Intensity", "Prefill", "Decode", "KV Cache"]
+    prerequisites:
+      - llm_attention_variants
+      - inf_memory_anatomy
+
+  - id: inf_flash_attention
+    domain_id: ai_infra
+    cluster: 推理与系统优化
+    title: FlashAttention、IO 感知与 Online Softmax
+    description: 分块避免写回 N×N 注意力矩阵省显存与 HBM 访存机理、Online Softmax 缩放等价性。
+    key_keywords: ["FlashAttention", "Online Softmax", "SRAM", "HBM IO", "Tiling"]
+    prerequisites:
+      - mc_numerical_stab
+      - mc_tensor_broadcast_attention
+      - inf_roofline_kvcache
+
+  - id: inf_speculative_batching
+    domain_id: ai_infra
+    cluster: 推理与系统优化
+    title: PagedAttention、Continuous Batching 与投机解码
+    description: 离线高吞吐批处理 vs 机器人 batch=1 低延迟诉求差异、PagedAttention、Chunked Prefill 与投机解码。
+    key_keywords: ["PagedAttention", "Continuous Batching", "Batch=1 Latency", "Speculative Decoding"]
+    prerequisites:
+      - inf_roofline_kvcache
+
+  - id: inf_quantization
+    domain_id: ai_infra
+    cluster: 推理与系统优化
+    title: 模型量化 (PTQ / AWQ / GPTQ / FP8) 与离群值
+    description: BF16/INT8/INT4 量化对显存和速度的影响、LLM 离群通道保护、SmoothQuant/AWQ 与 W4A16 带宽收益。
+    key_keywords: ["AWQ", "GPTQ", "SmoothQuant", "FP8", "W4A16"]
+    prerequisites:
+      - mc_numerical_stab
+      - inf_roofline_kvcache
+
+  - id: inf_edge_embodied_deploy
+    domain_id: ai_infra
+    cluster: 推理与系统优化
+    title: 具身端侧实时部署 (Warmup / CUDA Graph / Orin)
+    description: GPU 首帧冷启动 Warmup、频繁 .cpu().numpy() 同步阻塞、CUDA Graph/TensorRT 与 Orin 统一内存抖动抑制。
+    key_keywords: ["CUDA Warmup", "TensorRT", "CUDA Graph", "Jetson Orin", "Sync Overhead"]
+    prerequisites:
+      - inf_quantization
+      - inf_flash_attention
+      - emb_sys12_async_control

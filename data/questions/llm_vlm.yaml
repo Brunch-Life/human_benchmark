@@ -1,0 +1,1232 @@
+- id: llm_q01
+  domain_id: llm_vlm
+  primary_node_id: llm_attention_variants
+  secondary_node_ids:
+    - mc_numerical_stab
+    - mc_tensor_broadcast_attention
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    在多模态大模型与 VLA 常用的缩放点积注意力（Scaled Dot-Product Attention）$\text{Attention}(Q,K,V)=\text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V$ 中，计算 Softmax 前为何通常要将点积结果除以 $\sqrt{d_k}$？
+  options:
+    - id: A
+      text: |-
+        将注意力打分矩阵的数值严格限制在 $[-1,1]$ 区间内，以免 Softmax 出现负数概率
+      is_correct: false
+      misconception: |-
+        除以 $\sqrt{d_k}$ 只是方差归一化常数，无法将点积结果严格限制在 $[-1,1]$ 内；而且 Softmax 的指数函数 $e^x$ 对任意实数输入都会输出正概率，不存在负数概率问题。
+    - id: B
+      text: |-
+        抑制点积方差随维度 $d_k$ 线性增大，避免 Softmax 进入饱和区导致梯度消失
+      is_correct: true
+      rationale: |-
+        当 $q,k$ 各分量近似独立、均值 0 方差 1 时，内积 $q^\top k$ 方差为 $d_k$；除以 $\sqrt{d_k}$ 可将其方差拉回 1，避免 Softmax 退化为尖锐 one-hot 而阻塞梯度。
+    - id: C
+      text: |-
+        将自注意力的二次序列复杂度 $O(L^2 d_k)$ 降至线性复杂度 $O(L d_k)$ 以加速视觉 token 推理
+      is_correct: false
+      misconception: |-
+        逐元素除以标量 $\sqrt{d_k}$ 不改变 $QK^\top$ 的矩阵规模与计算次数，注意力仍为 $O(L^2)$；降低计算或访存复杂度需要 FlashAttention、线性注意力或稀疏路由等方法。
+    - id: D
+      text: |-
+        抵消 Value 向量 $V$ 的范数缩放偏差，使注意力加权输出向量的模长严格等于 1
+      is_correct: false
+      misconception: |-
+        缩放因子作用于 $QK^\top$ 而非 $V$，只调整注意力权重分布的尖锐度；加权求和后的输出模长仍取决于 $V$ 本身的尺度与各向量之间的夹角，不会恒等于 1。
+  explanation: |-
+    若查询向量 $q\in\mathbb{R}^{d_k}$ 与键向量 $k\in\mathbb{R}^{d_k}$ 的各分量近似独立、均值为 0、方差为 1，则点积 $q^\top k = \sum_{i=1}^{d_k} q_i k_i$ 的期望为 0，方差为：
+    $$\text{Var}(q^\top k) = \sum_{i=1}^{d_k} \text{Var}(q_i k_i) = d_k$$
+    当每个头的维度 $d_k$ 较大（如 64 或 128）时，logits 的幅度会显著增大，Softmax 输出会迅速趋近于极端的 one-hot 分布，其雅可比矩阵元素 $p_i(\delta_{ij}-p_j)$ 接近 0，反向传播出现梯度消失。除以 $\sqrt{d_k}$ 后，点积方差恢复为 1，logits 落在 Softmax 梯度较健康的区间，这对于 ViT-LLM 跨模态对齐和 VLA 长序列训练的早期收敛尤为关键。
+  references:
+    - "Attention Is All You Need (Vaswani et al., 2017)"
+  tags:
+    - Scaled Dot-Product Attention
+    - Softmax Saturation
+    - Transformer Basics
+
+- id: llm_q02
+  domain_id: llm_vlm
+  primary_node_id: llm_attention_variants
+  secondary_node_ids:
+    - inf_roofline_kvcache
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    部署多相机 VLA 或 VLM 推理服务时，Decode 阶段通常受限于 KV Cache 显存容量与 HBM 读写带宽。假设某模型的注意力层共有 $n_h = 32$ 个 Query 头，若对比标准 MHA、采用 $n_{kv} = 8$ 个 KV 头的 GQA 以及 MQA，在相同序列长度和精度下，**GQA 的 KV Cache 占用**满足下列哪项关系？
+  options:
+    - id: A
+      text: |-
+        相比 MHA 减少 $75\%$，相比 MQA 的 KV Cache 减少 $50\%$
+      is_correct: false
+      misconception: |-
+        MQA 所有 Query 头共享唯一 1 组 KV 头（$n_{kv}=1$），是最省显存的极端情形，GQA 的 $n_{kv}=8$ 一定比 MQA 更大，不可能比 MQA 再少 $50\%$。
+    - id: B
+      text: |-
+        相比 MHA 减少 $50\%$，且与 MQA 的 KV Cache 占用完全相同
+      is_correct: false
+      misconception: |-
+        $n_{kv}=8$ 与 $n_h=32$ 的比值是 $1/4$（节省 $75\%$，而非 $50\%$），且 MQA 的 KV 头数为 1 而非 8，二者显存开销相差 8 倍。
+    - id: C
+      text: |-
+        相比 MHA 减少 $87.5\%$，同时是 MQA 的 KV Cache 占用的 $4$ 倍
+      is_correct: false
+      misconception: |-
+        $87.5\%$ 对应 $n_{kv}=4$ 的情况（$4/32=12.5\%$）；本题给定 $n_{kv}=8$，占用为 MHA 的 $25\%$（减少 $75\%$），且是 MQA（$n_{kv}=1$）的 $8$ 倍。
+    - id: D
+      text: |-
+        相比 MHA 减少 $75\%$，同时是 MQA 的 KV Cache 占用的 $8$ 倍
+      is_correct: true
+      rationale: |-
+        KV Cache 大小与 $n_{kv}$ 成正比：GQA ($n_{kv}=8$) 为 MHA ($n_{kv}=32$) 的 $8/32=25\%$，节省 $75\%$；又为 MQA ($n_{kv}=1$) 的 $8/1=8$ 倍。
+  explanation: |-
+    在自回归 Decode 阶段，每个 token 每层需缓存的 KV 元素数量为 $2 \cdot n_{kv} \cdot d_h$（乘以精度字节数与序列长度 $L$），与 Query 头数 $n_h$ 无直接关系：
+    - **MHA**（Multi-Head Attention）：$n_{kv} = n_h = 32$，表达能力最强，但多视角长上下文下 KV Cache 占用与 HBM 带宽开销最大。
+    - **GQA**（Grouped-Query Attention）：将 Query 头分组共享 KV 头。本题 $n_{kv} = 8$（每 4 个 Query 头共享 1 组 KV），KV Cache 为 MHA 的 $8/32 = 25\%$，即减少 $75\%$。
+    - **MQA**（Multi-Query Attention）：全局仅共享 $n_{kv} = 1$ 组 KV 头，KV Cache 为 MHA 的 $1/32$；因此 GQA 的 KV Cache 是 MQA 的 $8$ 倍。
+    现代开源基座（如 Llama-3、Qwen2.5、Gemma）普遍采用 GQA，在精度几乎不掉点的前提下显著降低了端侧与服务端的访存瓶颈。
+  references:
+    - "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints (Ainslie et al., 2023)"
+    - "Fast Transformer Decoding: One Write-Head is All You Need (Shazeer, 2019)"
+  tags:
+    - MHA
+    - GQA
+    - MQA
+    - KV Cache
+
+- id: llm_q03
+  domain_id: llm_vlm
+  primary_node_id: llm_attention_variants
+  secondary_node_ids:
+    - mc_tensor_broadcast_attention
+    - llm_rope_context
+  difficulty: 4
+  type: code_debug
+  stem: |-
+    下面是一段实现 MLA（Multi-head Latent Attention）Decode 单步矩阵吸收的 PyTorch 函数。单元测试将其与显式展开 `k_nope = c_kv @ W_UK.T` 后再拼接 `k_rope` 计算注意力的参考实现对比，发现不触发任何 shape 报错，但前向输出存在系统性数值偏差。请找出导致数学不等价的核心所在。
+  code_language: python
+  code_snippet: |-
+    import math
+    import torch
+    import torch.nn.functional as F
+
+    def mla_decode_absorbed(
+        q_nope: torch.Tensor,   # [B, H, 1, d_nope]
+        q_rope: torch.Tensor,   # [B, H, 1, d_rope]
+        c_kv: torch.Tensor,     # [B, T, d_c]
+        k_rope: torch.Tensor,   # [B, T, d_rope]
+        W_UK: torch.Tensor,     # [H, d_nope, d_c]
+        W_UV: torch.Tensor,     # [H, d_v, d_c]
+    ) -> torch.Tensor:
+        d_nope = q_nope.shape[-1]
+        q_abs = torch.einsum("bhqd,hdc->bhqc", q_nope, W_UK)
+        scores_nope = torch.einsum("bhqc,btc->bhqt", q_abs, c_kv)
+        scores_rope = torch.einsum("bhqr,btr->bhqt", q_rope, k_rope)
+        scale = 1.0 / math.sqrt(d_nope)
+        attn = F.softmax((scores_nope + scores_rope) * scale, dim=-1)
+        ctx_latent = torch.einsum("bhqt,btc->bhqc", attn, c_kv)
+        out = torch.einsum("bhqc,hvc->bhqv", ctx_latent, W_UV)
+        return out
+  options:
+    - id: A
+      text: |-
+        第 14 行 `einsum("bhqd,hdc->bhqc", q_nope, W_UK)` 的缩并维度顺序颠倒，需先交换 `W_UK` 的后两维再计算
+      is_correct: false
+      misconception: |-
+        参考实现中 $k_{\text{nope},t,h,d} = \sum_c c_{t,c} W^{UK}_{h,d,c}$，因此 $q^\top k = \sum_c (\sum_d q_{h,d} W^{UK}_{h,d,c}) c_{t,c}$。第 14 行按 `d` 缩并输出 `c`，与显式展开再内积完全数学等价，无需转置。
+    - id: B
+      text: |-
+        第 16 行 `k_rope` 缺少头维度 `H`，导致所有头在 `einsum` 中被误相加，需先用 `repeat_interleave` 复制 `H` 份
+      is_correct: false
+      misconception: |-
+        `einsum("bhqr,btr->bhqt", q_rope, k_rope)` 中下标 `h` 出现在第一个输入与输出里，PyTorch 会将共享的 `k_rope` 自动广播给每个头分别做内积，不会跨头相加，结果与显式复制完全一致。
+    - id: C
+      text: |-
+        第 17 行 `scale` 仅除 `sqrt(d_nope)`，而拼接内积维度实为 `d_nope + d_rope`
+      is_correct: true
+      rationale: |-
+        `scores_nope + scores_rope` 等价于拼接向量 `[q_nope; q_rope]` 与 `[k_nope; k_rope]` 的内积，总维度是 `d_nope + d_rope`，少算 `d_rope` 会系统性放大 logits 标准差。
+    - id: D
+      text: |-
+        第 19–20 行先对 `c_kv` 加权求和再乘 `W_UV` 违反非线性约束，因为 Softmax 权重不能与线性映射 `W_UV` 交换顺序
+      is_correct: false
+      misconception: |-
+        $W^{UV}$ 对各历史时刻是相同的线性矩阵，标量加权求和满足分配律：$\sum_t \alpha_t (W^{UV} c_t) = W^{UV}(\sum_t \alpha_t c_t)$。这正是 MLA 在潜空间聚合后再上投影（或吸收进 $W^O$）的合法优化。
+  explanation: |-
+    该片段中矩阵吸收与共享广播的代数形式均正确，唯一破坏与参考实现等价性的是缩放系数：
+    - **内容分支吸收**：$q_{\text{nope},h}^\top (W^{UK}_h c_t) = (q_{\text{nope},h}^\top W^{UK}_h) c_t$，与第 14–15 行完全一致。
+    - **位置分支广播**：解耦的 $k_{\text{rope}}$ 在各头间共享，`einsum("bhqr,btr->bhqt", q_rope, k_rope)` 对每个头独立广播内积。
+    - **Value 分支结合律**：先在 $d_c$ 维潜空间用注意力权重聚合 `c_kv`，再用 `W_UV` 映射回 $d_v$ 维，与先展开再加权完全等价。
+    - **缩放因子偏差**：`scores_nope + scores_rope` 等于拼接向量 $[q^C; q^R]$ 与 $[k^C; k^R]$ 的内积，总维度为 $d_{\text{nope}} + d_{\text{rope}}$。若只除以 $\sqrt{d_{\text{nope}}}$，当元素近似独立单位方差时 logits 方差被放大为 $1 + d_{\text{rope}}/d_{\text{nope}}$（例如 DeepSeek-V2 中 $d_{\text{nope}}=128, d_{\text{rope}}=64$ 时方差偏大 1.5 倍），导致 Softmax 温度系统性偏低。修正为 `scale = 1.0 / math.sqrt(d_nope + d_rope)` 即可与参考实现数值对齐。
+  references:
+    - "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model (Liu et al., 2024)"
+    - "Attention Is All You Need (Vaswani et al., 2017)"
+  tags:
+    - MLA
+    - Matrix Absorption
+    - Attention Scaling
+    - Code Debug
+
+- id: llm_q04
+  domain_id: llm_vlm
+  primary_node_id: llm_rope_context
+  secondary_node_ids:
+    - llm_attention_variants
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    在 VLA 接收指令“把红积木放进蓝碗”与“把蓝积木放进红碗”时，两条句子包含完全相同的词集合但顺序不同。若移除 Transformer 中的所有位置编码（且不加因果掩码），网络为何无法区分二者？
+  options:
+    - id: A
+      text: |-
+        自注意力与逐 token MLP 对输入集合满足置换等变性，不注入位置信息就无法感知顺序
+      is_correct: true
+      rationale: |-
+        纯注意力计算两两特征相似度并加权聚合，不依赖序列索引；打乱输入 token 顺序只会让输出按同样排列重新排列。
+    - id: B
+      text: |-
+        线性投影层 $W^Q,W^K,W^V$ 初始化时会随机重排输入张量的通道维度，抹除词序关系
+      is_correct: false
+      misconception: |-
+        线性层 $W^Q, W^K, W^V$ 对每个 token 共享且独立地作用在特征维（通道维）上，并不会沿序列长度维度重排 token 顺序。
+    - id: C
+      text: |-
+        LayerNorm 与 RMSNorm 会跨整个序列长度求均值方差，从而擦除首尾 token 间的相对距离
+      is_correct: false
+      misconception: |-
+        LayerNorm/RMSNorm 是在每个 token 内部的特征维度上独立归一化的，不跨 token 统计；真正导致顺序盲区的是自注意力本身对序列排列对称。
+    - id: D
+      text: |-
+        Softmax 必须依赖显式的距离指数衰减偏置，否则所有权重无法相加归一化为 1
+      is_correct: false
+      misconception: |-
+        Softmax 对任意实数向量都能归一化为和为 1 的概率分布，并不需要距离衰减偏置；加位置编码是为了打破置换对称性、表达顺序与空间几何。
+  explanation: |-
+    无位置编码且无因果掩码的 Transformer 编码器中，注意力输出 $\sum_j \text{softmax}(q_i^\top k_j/\sqrt{d}) v_j$ 与逐位置前馈网络都只依赖 token 的内容特征，与索引 $i,j$ 无关。若对输入序列施加任意置换矩阵 $P$，输出也仅变为相同的置换 $P\cdot f(X)$，即满足**置换等变性（Permutation Equivariance）**。因此在语言指令理解、多帧历史观测与 ViT 图像 patch 空间排布中，都必须通过绝对位置编码、RoPE 或 2D/3D 空间位置编码显式注入顺序与几何坐标信息。
+  references:
+    - "Attention Is All You Need (Vaswani et al., 2017)"
+  tags:
+    - Positional Encoding
+    - Permutation Equivariance
+    - Transformer Basics
+
+- id: llm_q05
+  domain_id: llm_vlm
+  primary_node_id: llm_rope_context
+  secondary_node_ids:
+    - mc_linalg_svd
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    现代开源 LLM、VLM（如 Qwen2.5-VL）以及多帧视频/具身策略广泛采用旋转位置编码 RoPE（Rotary Position Embedding）。关于 RoPE 如何优雅地表示 token 间位置关系的直觉，下列哪项表述最准确？
+  options:
+    - id: A
+      text: |-
+        将绝对位置索引标量直接加到 Value 向量上，让输出特征模长随 token 位置单调线性增长
+      is_correct: false
+      misconception: |-
+        RoPE 不作用于 Value 向量，也不做标量加法；直接把递增标量加到特征上反而会破坏范数稳定性并严重损害长度外推。
+    - id: B
+      text: |-
+        用固定长度的一维卷积核在 Query 上滑动聚合邻域，从而在打分前消除所有绝对位置偏移
+      is_correct: false
+      misconception: |-
+        RoPE 不使用卷积核滑动聚合邻域 token，而是逐 token 在特征维度的成对子空间内执行正交二维旋转变换。
+    - id: C
+      text: |-
+        对 Q/K 的成对维度按位置做二维旋转，使内积仅取决于相对位置差 $m-n$ 而保持向量模长不变
+      is_correct: true
+      rationale: |-
+        正交旋转矩阵满足 $R_m^\top R_n = R_{n-m}$，既保留向量范数，又令注意力打分自然成为相对距离的函数。
+    - id: D
+      text: |-
+        在 Softmax 前给远距离 logits 减去固定线性惩罚项，强制模型只关注局部固定滑动窗口
+      is_correct: false
+      misconception: |-
+        在注意力打分上减去随距离线性增大的偏置是 ALiBi 的做法，并非 RoPE；RoPE 通过对 $Q,K$ 施加旋转矩阵实现相对位置编码。
+  explanation: |-
+    RoPE 将每个头 $d$ 维的 Query 与 Key 向量两两配对为 $d/2$ 个二维子空间。对位置 $m$ 的向量，在第 $i$ 个二维平面上施加角度为 $m\theta_i$（其中 $\theta_i = b^{-2i/d}$）的旋转矩阵 $R_{m,i}$。由于二维旋转矩阵是正交矩阵且满足加法群性质 $R_m^\top R_n = R_{n-m}$：
+    $$\langle R_m q, R_n k \rangle = q^\top R_m^\top R_n k = q^\top R_{n-m} k$$
+    这同时带来三个核心优势：
+    1. **相对位置性**：绝对位置 $m, n$ 自动抵消，内积只依赖相对偏移 $n-m$。
+    2. **范数保持**：旋转不改变 $q, k$ 的模长，数值稳定且兼容 FlashAttention。
+    3. **多频扩展**：不同子空间拥有跨数量级的波长 $\lambda_i = 2\pi/\theta_i$，既能捕捉相邻词/相邻视频帧的高频细节，又能编码长程全局依赖（并可推广到图像/视频的 2D/3D RoPE）。
+  references:
+    - "RoFormer: Enhanced Transformer with Rotary Position Embedding (Su et al., 2021)"
+  tags:
+    - RoPE
+    - Relative Position
+    - Rotation Matrix
+
+- id: llm_q06
+  domain_id: llm_vlm
+  primary_node_id: llm_rope_context
+  secondary_node_ids:
+    - llm_attention_variants
+    - mc_linalg_svd
+  difficulty: 3
+  type: multi_choice
+  stem: |-
+    将预训练上下文为 4K 的 VLM/LLM 扩展至 32K 或更长，以容纳多视角长时序机器人历史观测时，常使用 PI、NTK-aware 与 YaRN 等 RoPE 缩放方法。以下哪些说法是**正确的**？（选出所有正确项）
+  options:
+    - id: A
+      text: |-
+        纯线性位置插值（PI）能无损保留高频维度的短距离相位分辨率，因此无需任何微调即可超越 NTK-aware
+      is_correct: false
+      misconception: |-
+        纯线性 PI 对所有频率无差别执行 $m \mapsto m/s$，会严重压缩高频旋转角速度，损失相邻 token 间的相对相位分辨率，导致免微调外推下局部建模质量明显退化。
+    - id: B
+      text: |-
+        线性 PI 统一缩放位置索引 $m/s$ 会过度压缩高频旋转速度，损害局部相邻 token 的相对位置分辨能力
+      is_correct: true
+      rationale: |-
+        高频通道在预训练窗口内已经完成大量周期旋转，将其一并除以扩展倍数 $s$ 会模糊近距离语法与相邻帧时序差异。
+    - id: C
+      text: |-
+        使用 YaRN 将上下文从 4K 扩展到 32K 后，由于旋转角度不再溢出，KV Cache 显存占用会自动降为原来的 $1/8$
+      is_correct: false
+      misconception: |-
+        PI/NTK-aware/YaRN 仅改变 RoPE 的频率缩放与注意力温度常数，并不压缩序列长度或缓存维度；长度扩为 8 倍后 KV Cache 显存反而会增大 8 倍。
+    - id: D
+      text: |-
+        NTK-aware 通过增大 RoPE base 保护高频分辨率并更强插值低频，YaRN 进一步结合分频段插值与温度放大修正
+      is_correct: true
+      rationale: |-
+        将 base 增大为 $b' = b\cdot s^{d/(d-2)}$ 会按指数律更多拉长低频波长；YaRN 则细分高/中/低频段并乘以 $\sqrt{1/t}=0.1\ln s+1>1$ 锐化注意力分布。
+  explanation: |-
+    长上下文 RoPE 外推的核心矛盾在于不同频率通道的波长 $\lambda_i = 2\pi b^{2i/d}$ 跨越多个数量级：
+    - **线性位置插值（PI）的局限**：强行将所有通道位置除以缩放倍率 $s = L'/L$ 虽然避免了低频角度越界，但同样压缩了高频通道的旋转速度，破坏了相邻 token 的精细分辨能力。
+    - **NTK-aware 的非均匀缩放**：通过放大 RoPE 的 base 参数 $b$，在保持高频角速度几乎不变的前提下大幅放慢低频角速度，更贴合“高频看局部、低频看全局”的需求。
+    - **YaRN 的完整改进**：按波长相对训练长度 $L$ 的比例划分为高频不缩放、低频线性插值、中频平滑过渡（NTK-by-parts），同时在 Softmax 前乘以温度缩放因子 $\sqrt{1/t} \approx 0.1\ln s + 1 > 1$ 重新锐化注意力 logits，缓解插值带来的分布过平问题。
+    - **系统开销澄清**：所有 RoPE 缩放方法都不会减少 KV Cache 显存或 Attention 计算量，长时序部署仍需配合 GQA/MLA 或 FlashAttention。
+  references:
+    - "Extending Context Window of Large Language Models via Positional Interpolation (Chen et al., 2023)"
+    - "YaRN: Efficient Context Window Extension of Large Language Models (Peng et al., 2023)"
+  tags:
+    - RoPE Scaling
+    - Position Interpolation
+    - NTK-aware
+    - YaRN
+
+- id: llm_q07
+  domain_id: llm_vlm
+  primary_node_id: llm_moe_routing
+  secondary_node_ids:
+    - inf_roofline_kvcache
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    某团队考虑将稀疏 MoE（Mixture-of-Experts）架构用于具身多模态推理基座，例如总参数量为 47B、但每个 token 仅激活 13B 参数（如 Mixtral 8x7B 风格）。在评估部署成本时，下列关于**总参数量**与**激活参数量**的理解哪项最准确？
+  options:
+    - id: A
+      text: |-
+        总参数量与激活参数量决定相同的计算开销，但显存只需按当前激活的专家数分配
+      is_correct: false
+      misconception: |-
+        前向推理时不同 token 会被路由到不同专家，所有专家权重必须常驻显存，因此显存由总参数量决定，而主要 FLOPs 由激活参数量决定。
+    - id: B
+      text: |-
+        MoE 在训练结束后会自动删除未被频繁选中的专家权重，从而永久缩小部署后的磁盘体积
+      is_correct: false
+      misconception: |-
+        MoE 推理时仍然保留全部专家参数以维持知识容量与路由多样性，并不会自动永久裁剪模型权重（专门的剪枝压缩是另一类后处理技术）。
+    - id: C
+      text: |-
+        激活参数量只由输入序列长度决定，而总参数量直接决定单 token Decode 的浮点计算量
+      is_correct: false
+      misconception: |-
+        每个 token 只经过路由器选出的 Top-$k$ 个专家，因此单 token 主要浮点计算量（FLOPs）取决于激活参数量（及 Top-$k$ 设置），而非总参数量。
+    - id: D
+      text: |-
+        总参数量决定权重显存需求与模型容量，激活参数量决定单个 token 的主要前向计算量
+      is_correct: true
+      rationale: |-
+        所有专家权重需驻留显存供动态路由调用，但每个 token 仅流经 Top-$k$ 个专家与共享层，实现了高容量与低单步算力解耦。
+  explanation: |-
+    稀疏 MoE 用多组并行的专家 FFN 替代稠密 Transformer 中的单一 FFN，并由轻量路由器（Router）为每个 token 动态挑选 Top-$k$ 个专家执行计算。因此呈现出清晰的双指标解耦：
+    - **总参数量（Total Parameters）**：包含所有专家权重，直接决定模型存储大小、推理权重常驻显存（VRAM）以及模型的总体知识容量。在显存受限的端侧机器人（如单张 Jetson Orin）上，往往仍是最大部署约束。
+    - **激活参数量（Active Parameters）**：包含共享层（注意力、Embedding 等）和单 token 实际路由命中的 Top-$k$ 个专家，直接决定单 token 的主要 FLOPs 与批处理计算延迟。
+  references:
+    - "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity (Fedus et al., 2022)"
+    - "Mixtral of Experts (Jiang et al., 2024)"
+  tags:
+    - MoE
+    - Active Parameters
+    - Sparsity
+
+- id: llm_q08
+  domain_id: llm_vlm
+  primary_node_id: llm_moe_routing
+  secondary_node_ids:
+    - ml_training_debugging
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: |-
+    在训练一个采用 `top-2` 路由与固定容量因子 `capacity_factor = 1.0` 的稀疏 MoE 模型时，团队观察到训练吞吐量尚可，但验证集 Loss 长时间停留在较高平台期，明显劣于同计算量的稠密基线。Profile 日志显示：若干深层中有 2 个热门专家的负载长期超过均值 3 倍，约 22% 的 token 在路由阶段被直接丢弃并仅走残差连接旁路，而其余半数专家几乎处于空闲状态。最合理的诊断与改进措施是？
+  options:
+    - id: A
+      text: |-
+        将 `capacity_factor` 进一步降为 0.5 并关闭负载均衡损失，以加快热门专家收敛速度
+      is_correct: false
+      misconception: |-
+        降低 `capacity_factor` 会使单个专家的容量上限减半，导致更多 token 被截断丢弃；移除均衡约束则会加剧“马太效应”与专家坍塌。
+    - id: B
+      text: |-
+        负载失衡导致大量 token 被丢弃，应强化均衡或提高 `capacity_factor`
+      is_correct: true
+      rationale: |-
+        热门专家超容丢弃导致大量 token 跳过 FFN 计算，冷门专家欠训练；增大均衡损失（或用无辅助损失动态偏置）并放宽容量即可修复。
+    - id: C
+      text: |-
+        把路由器改为纯随机均匀抽样 2 个专家并冻结路由梯度，以彻底消除专家负载不均现象
+      is_correct: false
+      misconception: |-
+        虽然随机路由能强制绝对均衡，但会彻底摧毁 MoE 按语义/模态动态专精化（specialization）的核心优势，退化为带噪声的集成平均。
+    - id: D
+      text: |-
+        将所有专家的权重强制同步为同一份副本，同时把训练 Batch Size 缩小 4 倍减少抖动
+      is_correct: false
+      misconception: |-
+        强制所有专家权重相同会使 MoE 退化为单一稠密 FFN，完全丧失稀疏多专家的额外容量；缩小 Batch 还会增加路由统计方差。
+  explanation: |-
+    MoE 训练中典型的正反馈“路由坍塌（Routing Collapse）”病理是：少量早期略占优势的专家被分配更多 token，获得更多梯度更新而变得更强，进而吸引更多 token。当配合严格的固定容量上限（如 `capacity_factor = 1.0`）时，超出热门专家缓冲区的 token 会被直接**丢弃（Token Dropping）**，仅靠残差旁路向下传播，既损失有效计算又导致冷门专家长期欠拟合。常见治理手段包括：
+    1. **增大负载均衡辅助损失（Auxiliary Load-Balancing Loss）**权重，在均衡度与主任务损失之间取得合理折中。
+    2. **适度上调 `capacity_factor`**（如训练期设为 1.25–1.5，或在推理期不丢弃）降低截断率。
+    3. **采用无辅助损失动态偏置（Aux-Loss-Free Balancing）**（如 DeepSeek-V3），在路由打分上动态增减专家偏置项，避免辅助梯度干扰主语言建模目标。
+  references:
+    - "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity (Fedus et al., 2022)"
+    - "Auxiliary-Loss-Free Load Balancing Strategy for Mixture-of-Experts (Wang et al., 2024)"
+  tags:
+    - MoE
+    - Load Balancing
+    - Token Dropping
+    - Capacity Factor
+
+- id: llm_q09
+  domain_id: llm_vlm
+  primary_node_id: llm_moe_routing
+  secondary_node_ids:
+    - mc_numerical_stab
+    - ml_mixed_precision
+  difficulty: 4
+  type: scenario_diagnosis
+  stem: |-
+    某团队在 BF16 混合精度下预训练稀疏 MoE 大模型，前 15k 步进展顺利，但随后监控显示：路由器 logits 的最大模长从约 4 飙升至 60 以上，gating softmax 输出迅速饱和成极端 one-hot，多个专家连续数千步分到的 token 数跌至接近 0（死专家），同时梯度范数剧烈震荡并触发 Loss 发散，而普通 MLP 权重范数仍维持在正常范围。最切中要害的排障与修复方案是？
+  options:
+    - id: A
+      text: |-
+        将 router gating 计算保持在 FP32 精度，并加入 Router Z-loss 惩罚过大 logits 抑制指数爆炸
+      is_correct: true
+      rationale: |-
+        BF16 尾数仅 7 位易在大 logits 下丢失 softmax 差值精度；FP32 路由配合 Z-loss $\mathcal{L}_z = \frac{1}{B}\sum (\log\sum_j e^{z_j})^2$ 可直接压制 logits 漂移。
+    - id: B
+      text: |-
+        将所有专家 FFN 线性层改为 FP16 并关闭全局梯度裁剪，以便让异常激活值快速自然衰减
+      is_correct: false
+      misconception: |-
+        FP16 动态范围远小于 BF16（最大值约 65504），更容易触发溢出 `Inf/NaN`；关闭梯度裁剪只会放大发散脉冲，无法控制 router logits 增长。
+    - id: C
+      text: |-
+        把路由器门控由 Softmax 改为无界 ReLU 并彻底移除均衡机制，让活跃专家尽快接管流量
+      is_correct: false
+      misconception: |-
+        无界 ReLU 加移除均衡只会彻底放任 logits 无上界增长和专家独占，导致剩余专家永久死亡并退化为小容量模型。
+    - id: D
+      text: |-
+        给全部专家输出加上 0.5 的 Dropout，并在每一步训练结束时把路由器偏置硬清零
+      is_correct: false
+      misconception: |-
+        对专家输出施加过强 Dropout 会严重损害容量与主任务收敛，且仅清零偏置无法抑制线性权重 $W_g$ 投影出的 logits 范数膨胀。
+  explanation: |-
+    这是 ST-MoE 等工作重点揭示的**低精度路由器数值不稳定性**问题。尽管 BF16 拥有与 FP32 相同的指数范围，但其尾数只有 7 位（相对精度约 $2^{-7}\approx 0.78\%$）。当路由器 logits $z$ 的绝对值不断漂移增大时：
+    - `exp(z)` 在 softmax 中变得极端尖锐，细微的相对分差被 BF16 舍入抹平，引起路由瞬间跳变与梯度尖峰。
+    - 一旦某批专家长期被硬性挤出 Top-$k$，它们接收不到梯度而沦为“死专家（Dead Experts）”，破坏模型总容量。
+    ST-MoE 的经典解法包含两项针对性措施：
+    1. **Router FP32 Precision**：仅对轻量级的 router 投影与 softmax（相对 FFN 计算量微乎其微）强制使用 FP32 计算，保障概率差值的尾数精度。
+    2. **Router Z-loss**：增加惩罚项 $\mathcal{L}_z = \frac{1}{T}\sum_{t=1}^T \left(\log \sum_{e=1}^E e^{z_{t,e}}\right)^2$，直接约束 logits 的对数配分函数规模，在几乎不损害语言建模损失的前提下显著提升训练稳定性。
+  references:
+    - "ST-MoE: Designing Stable and Transferable Sparse Expert Models (Zoph et al., 2022)"
+  tags:
+    - MoE Stability
+    - Router Z-loss
+    - BF16 Precision
+    - Dead Experts
+
+- id: llm_q10
+  domain_id: llm_vlm
+  primary_node_id: llm_pretrain_scaling
+  secondary_node_ids:
+    - mc_prob_info
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    现代 LLM 与不少将动作离散化为 token 的 VLA 模型（如 RT-2、OpenVLA）都建立在分词（如 BPE）与自回归 Next-Token Prediction 目标之上。下列关于 **BPE 分词**与 **Next-Token Prediction** 的基本说法哪项正确？
+  options:
+    - id: A
+      text: |-
+        BPE 按固定字符长度机械切分文本，因此构建出的词表中不会保留任何高频完整单词
+      is_correct: false
+      misconception: |-
+        固定长度切分不是 BPE；BPE 从字符或字节出发不断合并最高频相邻对，高频完整词很快会被合并成单个词表 token。
+    - id: B
+      text: |-
+        Next-Token Prediction 使用全双向上下文注意力，同时预测句子中随机遮盖的若干位置
+      is_correct: false
+      misconception: |-
+        双向上下文预测随机遮盖位置是 Masked Language Modeling（如 BERT）的目标，而不是自回归 Next-Token Prediction（如 GPT、Llama）。
+    - id: C
+      text: |-
+        BPE 迭代合并高频相邻子词构建词表，Next-Token Prediction 用因果掩码最大化条件概率
+      is_correct: true
+      rationale: |-
+        BPE 在压缩率与未登录词泛化间取得平衡；自回归交叉熵通过因果掩码令每个位置仅依赖历史 token 预测下一个 token。
+    - id: D
+      text: |-
+        BPE 只能在英文空格语料上生效，且 Next-Token Prediction 必须依赖人工打分的偏好奖励
+      is_correct: false
+      misconception: |-
+        字节级 Byte-BPE 可无损处理任意多语言文本与特殊符号；Next-Token Prediction 是纯粹的自监督交叉熵预训练，无需人工奖励标注。
+  explanation: |-
+    大语言模型预训练的两大基础构件分别是：
+    - **BPE（Byte-Pair Encoding）分词**：从基础字符（现代多采用 UTF-8 字节）出发，统计语料中相邻符号对的频次并迭代合并最高频对，直至达到目标词表大小 $|V|$。它既能把常见词编成单个 token 提升序列效率，又能把罕见词拆解为子词避免 OOV（词表外）问题。
+    - **Next-Token Prediction（NTP）**：施加下三角因果掩码（Causal Mask），使模型只能看到历史序列 $x_{<t}$ 并用交叉熵最小化负对数似然 $-\sum_t \log P_\theta(x_t \mid x_{<t})$。在具身 VLA 中，将连续动作量化为离散 bin 或频域动作 token 后，也能无缝复用这一自回归预测框架。
+  references:
+    - "Neural Machine Translation of Rare Words with Subword Units (Sennrich et al., 2016)"
+    - "Language Models are Unsupervised Multitask Learners (Radford et al., 2019)"
+  tags:
+    - BPE
+    - Tokenization
+    - Next-Token Prediction
+
+- id: llm_q11
+  domain_id: llm_vlm
+  primary_node_id: llm_pretrain_scaling
+  secondary_node_ids:
+    - ml_generalization_reg
+    - inf_edge_embodied_deploy
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    Chinchilla Scaling Law 指出，在**给定固定预训练计算预算**时，参数量 $N$ 与训练 token 数 $D$ 的最优比例约为 $D \approx 20N$。然而，面向端侧推理或机器人部署的现代小模型（如 Llama-3 8B、Qwen2.5 3B/7B）却普遍被“过训练（Over-training）”到 $D > 1000N$ 甚至更高。这背后的核心工程动机是什么？
+  options:
+    - id: A
+      text: |-
+        端侧部署受限于模型体积与 KV/带宽开销，过训练小模型可在固定推理成本下获得更强性能
+      is_correct: true
+      rationale: |-
+        Chinchilla 优化的是单次预训练总 FLOPs，忽略了长期推理部署成本；用远超 20N 的数据把小模型训透，能大幅降低后续每一次推理开销。
+    - id: B
+      text: |-
+        过训练能将预训练总 FLOPs 压缩到 Chinchilla 最优点的十分之一，从而显著节省训卡电费
+      is_correct: false
+      misconception: |-
+        在达到相同最终 Loss 的目标下，偏离 Chinchilla 最优配比去过训练小模型反而需要**更多**总预训练 FLOPs，是在用更贵的训练换更便宜的推理。
+    - id: C
+      text: |-
+        Chinchilla 定律仅适用于卷积视觉网络，自回归文本模型不存在参数与数据规模的权衡关系
+      is_correct: false
+      misconception: |-
+        Chinchilla 正是针对自回归 Transformer 语言模型实证推导出的参数量与训练 token 数缩放权衡规律。
+    - id: D
+      text: |-
+        训练 token 数一旦超过参数量的 20 倍，验证集交叉熵损失就会发生不可逆的单调恶化
+      is_correct: false
+      misconception: |-
+        20 倍只是固定训练算力预算下的最优点，并非过拟合拐点；在高质量语料上继续增加 $D$，小模型损失仍会持续下降（只是边际收益递减）。
+  explanation: |-
+    理解 **Compute-optimal（训练算力最优）** 与 **Inference-optimal（推理成本最优）** 的差异是评估开源基座的关键：
+    - **Chinchilla 视角**：只考虑一次性预训练 FLOPs（$C \approx 6ND$）的最小化，得出 $D \approx 20N$ 的均衡缩放策略。
+    - **推理最优视角**：真实产品与具身端侧机器人（受限于显存与实时控制帧率）往往会运行数亿次推理，推理总成本远超训练成本。因此现代团队愿意投入更多训练算力，用高质量数据对较小参数量的模型进行大规模“过训练”（例如 8B 模型训练 15T tokens，$D/N \approx 1875$），让模型能力在部署体积受限的情况下持续提升。
+  references:
+    - "Training Compute-Optimal Large Language Models (Hoffmann et al., 2022)"
+    - "The Llama 3 Herd of Models (Meta AI, 2024)"
+  tags:
+    - Scaling Laws
+    - Chinchilla
+    - Over-training
+    - Inference Optimal
+
+- id: llm_q12
+  domain_id: llm_vlm
+  primary_node_id: llm_pretrain_scaling
+  secondary_node_ids:
+    - mc_tensor_broadcast_attention
+    - llm_rope_context
+  difficulty: 3
+  type: code_debug
+  stem: |-
+    为了消除 padding 浪费并提升 GPU 利用率，团队在预训练与 SFT 管线中将多条短文档（或不同回合的机器人轨迹）拼接成一条长序列，并用 `doc_ids` 标记每个 token 所属的原始文档编号。然而启用下列 `packed_self_attention` 实现后，评估发现文档开头的预测损失异常波动且与单条独立推理结果不一致。请定位造成该行为的核心根因。
+  code_language: python
+  code_snippet: |-
+    import torch
+    import torch.nn.functional as F
+
+    def packed_self_attention(
+        q: torch.Tensor,       # [1, H, T, D]
+        k: torch.Tensor,       # [1, H, T, D]
+        v: torch.Tensor,       # [1, H, T, D]
+        doc_ids: torch.Tensor, # [T], e.g. [0, 0, 0, 1, 1, 2, 2, 2]
+        rope_fn,
+    ) -> torch.Tensor:
+        T, D = q.shape[2], q.shape[3]
+        pos_ids = torch.arange(T, device=q.device)
+        q_rot = rope_fn(q, pos_ids)
+        k_rot = rope_fn(k, pos_ids)
+        scores = torch.matmul(q_rot, k_rot.transpose(-2, -1)) / (D ** 0.5)
+        causal = torch.tril(torch.ones((T, T), device=q.device, dtype=torch.bool))
+        scores = scores.masked_fill(~causal, float("-inf"))
+        attn = F.softmax(scores, dim=-1)
+        return torch.matmul(attn, v)
+  options:
+    - id: A
+      text: |-
+        第 15 行使用了 `D ** 0.5` 而非 `H ** 0.5` 做缩放，导致头数增多时注意力权重过度均匀
+      is_correct: false
+      misconception: |-
+        缩放点积注意力应除以单个头的特征维度平方根 $\sqrt{D}$，而非头数平方根 $\sqrt{H}$；第 15 行的缩放因子完全正确。
+    - id: B
+      text: |-
+        第 16 行应当改用上三角矩阵 `torch.triu`，否则每个 token 只能看到未来的文档内容
+      is_correct: false
+      misconception: |-
+        `torch.tril` 保留主对角线及左下角（`row >= col`），即允许位置 $i$ 关注 $j \le i$ 的历史 token；若改用 `triu` 反而会变成只能看未来的反向掩码。
+    - id: C
+      text: |-
+        第 17 行应将屏蔽值设为 `0.0` 而非 `-inf`，否则经过 Softmax 后被屏蔽位置会出现梯度爆炸
+      is_correct: false
+      misconception: |-
+        Softmax 中 $e^0 = 1$ 会给屏蔽位置分配非零概率从而彻底泄漏信息；正确做法正是填入 `-\infty`（使 $e^{-\infty}=0$，且每行至少含对角线自身元素故不会出现全 `-\infty` NaN）。
+    - id: D
+      text: |-
+        未按 `doc_ids` 做块对角掩码，且第 12 行 `pos_ids` 未逐篇重置
+      is_correct: true
+      rationale: |-
+        全局下三角掩码允许后篇文档关注前篇内容造成跨文档污染，连续的 `arange(T)` 则破坏了后续文档从位置 0 开始的相对位置分布。
+  explanation: |-
+    Sequence Packing（序列打包）只有在数学上完全等价于多条独立样本并行前向时才是无损优化。对照代码可见两处经典隔离缺失：
+    1. **跨文档注意力泄漏**：第 16 行仅构建了全局下三角因果掩码 `causal`，忽略了参数 `doc_ids`。这会导致文档 1 和文档 2 的 token 注意到前面无关文档的 Key/Value。必须与文档匹配掩码求逻辑与：
+       ```python
+       same_doc = doc_ids[:, None] == doc_ids[None, :]
+       mask = causal & same_doc
+       ```
+    2. **RoPE 位置索引未重置**：第 12 行 `torch.arange(T)` 让后续文档的第一个 token 拿到大偏移位置（如 `pos=3`、`pos=5`），不仅与单条推理时从 0 开始的位置分布不一致，在使用绝对/分频位置编码或长打包窗口时还会引入额外的相位偏差。正确做法是在每个文档边界处将 `position_ids` 重置回 `0, 1, 2, ...`（在 FlashAttention 中常配合 `cu_seqlens` varlen 接口原生完成这两项隔离）。
+  references:
+    - "Efficient Sequence Packing without Cross-Contamination (Krell et al., 2021)"
+    - "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning (Dao, 2023)"
+  tags:
+    - Sequence Packing
+    - Attention Mask
+    - Position Reset
+    - Code Debug
+
+- id: llm_q13
+  domain_id: llm_vlm
+  primary_node_id: llm_sft_mechanics
+  secondary_node_ids:
+    - mc_linalg_svd
+    - emb_vla_finetune_grounding
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    在只有少量真机遥操作示范数据与有限 GPU 显存时，研究者常使用 LoRA（Low-Rank Adaptation）微调 VLA 或 LLM 基座。关于 LoRA 的核心结构与部署直觉，下列哪项说法最准确？
+  options:
+    - id: A
+      text: |-
+        冻结低秩矩阵 $A,B$ 仅更新原始权重矩阵 $W_0$ 的主奇异值，从而省去所有激活值显存开销
+      is_correct: false
+      misconception: |-
+        LoRA 正好相反：它冻结预训练主权重 $W_0$，仅对低秩旁路矩阵 $A, B$ 计算梯度与保存优化器状态；且前向反向仍需保存必要的激活值。
+    - id: B
+      text: |-
+        冻结预训练权重 $W_0$，仅训练低秩旁路 $\Delta W=BA$（$r\ll d$），推理时可合并回 $W_0$ 零额外延迟
+      is_correct: true
+      rationale: |-
+        LoRA 大幅削减可训练参数与 Adam 状态显存，并在部署前通过 $W'=W_0+\frac{\alpha}{r}BA$ 线性合并，不增加推理延迟。
+    - id: C
+      text: |-
+        将原始权重替换为固定随机正交矩阵，并在推理阶段强制并行执行两路分支以增强非线性表达
+      is_correct: false
+      misconception: |-
+        LoRA 保留预训练 $W_0$ 不变以继承通识知识，而非替换成随机矩阵；且由于旁路是线性加法，推理前完全可以合并，无需双路并行。
+    - id: D
+      text: |-
+        只在输入词表的 Embedding 层附加标量偏置，因此 LoRA 的参数量与隐藏层维度及层数无关
+      is_correct: false
+      misconception: |-
+        LoRA 通常是挂载在注意力或 FFN 等线性投影层上的矩阵分解 $B\in\mathbb{R}^{d_{\text{out}}\times r}, A\in\mathbb{R}^{r\times d_{\text{in}}}$，参数量与 $r(d_{\text{in}}+d_{\text{out}})$ 及挂载层数成正比。
+  explanation: |-
+    LoRA 基于“微调过程中的权重更新矩阵 $\Delta W$ 具有较低本征秩”的假设，将原线性层改造为：
+    $$h = W_0 x + \frac{\alpha}{r} B A x$$
+    其中预训练权重 $W_0 \in \mathbb{R}^{d_{\text{out}}\times d_{\text{in}}}$ 保持冻结，只训练极小的 $A \in \mathbb{R}^{r\times d_{\text{in}}}$ 与 $B \in \mathbb{R}^{d_{\text{out}}\times r}$（通常 $r \ll \min(d_{\text{in}}, d_{\text{out}})$，且 $B$ 零初始化确保训练起点严格等价于原模型）。这样不仅将梯度与 Adam 优化器状态显存压缩了数个数量级，还能在部署时直接将 $\frac{\alpha}{r}BA$ 加回 $W_0$，实现**零额外推理延迟**——这对实时控制频率敏感的机器人 VLA 部署尤为友好。
+  references:
+    - "LoRA: Low-Rank Adaptation of Large Language Models (Hu et al., 2021)"
+  tags:
+    - LoRA
+    - PEFT
+    - Low-Rank Adaptation
+
+- id: llm_q14
+  domain_id: llm_vlm
+  primary_node_id: llm_sft_mechanics
+  secondary_node_ids:
+    - ml_lr_schedules_warmup
+    - mc_numerical_stab
+  difficulty: 2
+  type: code_debug
+  stem: |-
+    团队在微调混合了“短动作指令”与“长推理链（CoT）”的变长多模态 SFT 数据时，发现模型在短回答上过拟合很快、而在长回答结尾的准确率明显偏低。所有样本的 `labels` 已将 prompt 部分置为 `-100`。检查下方梯度累积函数 `sft_accum_step`，请找出导致训练梯度对不同长度 micro-batch 产生**系统性权重偏差**的所在。
+  code_language: python
+  code_snippet: |-
+    import torch
+    import torch.nn.functional as F
+
+    def sft_accum_step(
+        model,
+        optimizer,
+        micro_batches: list[dict],
+    ) -> float:
+        optimizer.zero_grad()
+        grad_accum_steps = len(micro_batches)
+        total_loss = 0.0
+        for batch in micro_batches:
+            logits = model(batch["input_ids"])
+            shift_logits = logits[:, :-1, :].contiguous()
+            shift_labels = batch["labels"][:, 1:].contiguous()
+            loss = F.cross_entropy(
+                shift_logits.view(-1, shift_logits.size(-1)),
+                shift_labels.view(-1),
+                ignore_index=-100,
+            )
+            (loss / grad_accum_steps).backward()
+            total_loss += loss.item() / grad_accum_steps
+        optimizer.step()
+        return total_loss
+  options:
+    - id: A
+      text: |-
+        第 14–15 行 `logits` 与 `labels` 切片方向相反，应改成 `logits[:, 1:]` 去预测 `labels[:, :-1]`
+      is_correct: false
+      misconception: |-
+        因果语言模型中位置 $t$ 的 logits 预测的是位置 $t+1$ 的 token，因此第 14–15 行用 `logits[:, :-1]` 对齐 `labels[:, 1:]` 完全正确。
+    - id: B
+      text: |-
+        第 19 行 `ignore_index=-100` 会跳过所有有效目标 token，应改设为 `ignore_index=0` 来屏蔽 prompt
+      is_correct: false
+      misconception: |-
+        `-100` 是 PyTorch `cross_entropy` 的标准忽略索引约定，而 `0` 通常对应词表中的真实 token（如 `<pad>` 或合法符号），误设为 `0` 会错误屏蔽正常 token。
+    - id: C
+      text: |-
+        默认 `reduction="mean"` 再除 `grad_accum_steps`，令短回复 micro-batch 中的单 token 梯度权重偏高
+      is_correct: true
+      rationale: |-
+        各 micro-batch 有效 token 数 $n_i$ 不同时，先取批内均值再等权平均不等价于全局 token 均值，应改用 `sum` 后同除以总有效 token 数 $\sum_i n_i$。
+    - id: D
+      text: |-
+        第 9 行 `optimizer.zero_grad()` 应挪进 `for batch` 循环内部，否则累积的梯度会触发参数重复更新
+      is_correct: false
+      misconception: |-
+        梯度累积必须在循环**前**清零、循环内多次 `.backward()` 累加、循环**后**执行一次 `optimizer.step()`；把清零挪进循环会丢失前面所有 micro-batch 的梯度。
+  explanation: |-
+    代码中的 prompt mask（`ignore_index=-100`）、因果移位（`logits[:, :-1]` 对齐 `labels[:, 1:]`）以及 `zero_grad()` 位置均正确。真正引发隐蔽长度偏置的是**梯度累积的平均口径**：
+    假设一次累积包含 2 个 micro-batch，第一个含 10 个有效回复 token，第二个含 1000 个有效回复 token。使用默认的 `reduction="mean"` 再除以 `grad_accum_steps = 2` 后：
+    - 短批次中每个 token 的梯度权重为 $\frac{1}{2 \times 10} = 0.05$；
+    - 长批次中每个 token 的梯度权重仅为 $\frac{1}{2 \times 1000} = 0.0005$，相差高达 **100 倍**！
+    这种不等价于大 batch 训练的均值偏差在 SFT/VLA 混训长短任务（以及多卡 DDP/Packing 训练）中非常常见。正确修复方式是先统计整个累积窗口内全部有效 token 总数 $N_{\text{valid}} = \sum_i \text{count}(\text{shift\_labels}_i \neq -100)$，改用 `F.cross_entropy(..., reduction="sum")`，再统一除以 $N_{\text{valid}}$ 后反传（注意在多卡分布式下还需对 $N_{\text{valid}}$ 做同步汇总）。
+  references:
+    - "Unsloth Bug Fix Blog: Fixing Gradient Accumulation Bug across Major Training Libraries (2024)"
+  tags:
+    - SFT
+    - Gradient Accumulation
+    - Length Bias
+    - Code Debug
+
+- id: llm_q15
+  domain_id: llm_vlm
+  primary_node_id: llm_sft_mechanics
+  secondary_node_ids:
+    - ml_generalization_reg
+    - emb_vla_finetune_grounding
+  difficulty: 3
+  type: multi_choice
+  stem: |-
+    在做领域 SFT 或将通用 VLM 用 LoRA 微调为特定机器人的 VLA 策略时，工程实践常涉及 **rsLoRA**、**挂载位置选择**以及**灾难性遗忘（Catastrophic Forgetting）**控制。以下哪些说法是**正确的**？（选出所有正确项）
+  options:
+    - id: A
+      text: |-
+        rsLoRA 将缩放系数从标准 LoRA 的 $\alpha/r$ 改为 $\alpha/\sqrt{r}$，能在增大秩 $r$ 时避免梯度退化并稳定训练
+      is_correct: true
+      rationale: |-
+        理论分析表明，标准 $\alpha/r$ 缩放会令大秩下更新幅度与特征学习塌缩；改为 $\alpha/\sqrt{r}$ 可在增加秩时保持更健康的梯度范数。
+    - id: B
+      text: |-
+        只将 LoRA 挂载到 `q_proj, v_proj` 在所有复杂多模态任务上都优于挂载到全部注意力与 FFN 线性层
+      is_correct: false
+      misconception: |-
+        QLoRA 等实证研究显示，在复杂指令或跨模态适配中，仅改 Q/V 往往容量受限、明显劣于 all-linear；将 LoRA 扩展到所有线性层（含 FFN）通常能更好逼近全参微调。
+    - id: C
+      text: |-
+        相比仅适配 Q/V，在全部线性层（all-linear）挂载 LoRA 通常能显著缩小与全参数微调的性能差距
+      is_correct: true
+      rationale: |-
+        FFN 层承载了大量语义与跨模态转换知识，同时适配 Q/K/V/O 与 MLP 线性层能更充分地迁移下游行为与指令理解。
+    - id: D
+      text: |-
+        为杜绝灾难性遗忘，SFT 阶段应采用比预训练大 10 倍的学习率并训练更多 epoch 直至训练损失归零
+      is_correct: false
+      misconception: |-
+        过大的学习率与过度训练到损失归零恰恰是加剧参数剧烈漂移、破坏通用视觉/语言表征并诱发灾难性遗忘的典型错误做法。
+    - id: E
+      text: |-
+        在垂直任务数据中混入少量通用指令回放数据，并控制适度学习率与早停，有助于缓解灾难性遗忘
+      is_correct: true
+      rationale: |-
+        数据回放（Replay）直接提供通用分布的梯度锚点，配合保守的学习率与正则/早停，能在学会新技能的同时保住原有常识与泛化能力。
+  explanation: |-
+    高效微调不只是“套一个 LoRA”，以下三个工程决策直接影响上限与稳定性：
+    - **rsLoRA 缩放修正**：标准 LoRA 使用 $\alpha/r$ 缩放，在 $r$ 增大（如从 8 升至 64 或 128）时梯度易变小、增秩收益停滞；rsLoRA 通过 $\alpha/\sqrt{r}$ 修正方差尺度，使增大秩真正带来更强的拟合能力。
+    - **All-Linear 挂载策略**：早期论文仅适配 `q_proj, v_proj`，但后续大量实验（包括 QLoRA 与 VLA 微调）表明同时挂载到全部注意力投影与 FFN 线性层（`q/k/v/o/gate/up/down`）效果最稳健，显著缩小与全量微调的差距。
+    - **灾难性遗忘治理**：过激的学习率或单一窄分布长期过拟合会冲掉基座的通用语言与空间常识。工程上通常组合采用较低学习率、早停/权重衰减，以及在微调混合比中掺入一定比例的通用指令/图文回放数据（Experience Replay）。
+  references:
+    - "A Rank Stabilization Scaling Factor for Fine-Tuning with LoRA (Kalajdzievski, 2023)"
+    - "QLoRA: Efficient Finetuning of Quantized LLMs (Dettmers et al., 2023)"
+  tags:
+    - rsLoRA
+    - All-Linear LoRA
+    - Catastrophic Forgetting
+
+- id: llm_q16
+  domain_id: llm_vlm
+  primary_node_id: llm_rlhf_ppo_dpo
+  secondary_node_ids:
+    - rl_trpo_ppo
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    为了让 VLM/LLM 助手的输出更符合人类偏好（例如规划更安全、不编造不存在的物体），后训练常使用经典 RLHF 或 DPO。下列关于二者核心流程区别的描述哪项最准确？
+  options:
+    - id: A
+      text: |-
+        DPO 必须先训练独立神经网络奖励模型，再启动在线 PPO 采样和 Critic 网络共同更新策略
+      is_correct: false
+      misconception: |-
+        先训奖励模型再跑在线 PPO 正是经典 RLHF 的三阶段管线，而 DPO 的核心贡献正是绕过了独立奖励模型与在线 PPO 循环。
+    - id: B
+      text: |-
+        经典 RLHF 不需要保留冻结的参考策略 $\pi_{\text{ref}}$，直接无约束最大化奖励模型打分即可稳定收敛
+      is_correct: false
+      misconception: |-
+        若去掉相对 $\pi_{\text{ref}}$ 的 KL 惩罚，PPO 策略会迅速钻奖励模型漏洞（Reward Hacking）并输出乱码崩坏；$\pi_{\text{ref}}$ 是 RLHF 与 DPO 共同的安全锚点。
+    - id: C
+      text: |-
+        DPO 属于纯无监督预训练算法，只能处理单条未标注文本而无法利用成对偏好数据 $(y_w,y_l)$
+      is_correct: false
+      misconception: |-
+        DPO 的输入恰恰是成对标注的偏好三元组 $(x, y_w, y_l)$（正例 chosen 与负例 rejected），属于典型的离线偏好对齐方法。
+    - id: D
+      text: |-
+        经典 RLHF 先训练奖励模型再用 PPO 在线优化，DPO 通过闭式推导直接用成对偏好损失更新策略
+      is_correct: true
+      rationale: |-
+        DPO 将 KL 正则化 RL 的最优策略与奖励函数解析关联，把两阶段优化简化为基于 $(x,y_w,y_l)$ 的二元分类式交叉熵训练。
+  explanation: |-
+    对比经典 **RLHF (PPO)** 与 **DPO (Direct Preference Optimization)** 的优化链路：
+    - **经典 RLHF**：先在偏好对上用 Bradley-Terry 损失训练奖励模型 $r_\phi(x,y)$；再用 PPO 在线采样回答、联合训练策略 $\pi_\theta$ 与 Critic 价值网络，并通过相对 SFT 参考策略 $\pi_{\text{ref}}$ 的 KL 惩罚防止策略偏离过远。工程链路长、显存占用大且超参敏感。
+    - **DPO**：利用 KL 约束奖励最大化的解析最优解，将隐式奖励表示为 $r(x,y) = \beta \log \frac{\pi_\theta(y|x)}{\pi_{\text{ref}}(y|x)} + \beta \log Z(x)$。代入 Bradley-Terry 模型后配分函数 $Z(x)$ 自动抵消，直接得到无需显式奖励模型与在线采样的闭式损失：
+      $$\mathcal{L}_{\text{DPO}} = -\mathbb{E}\left[\log \sigma\!\left(\beta \log\frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \beta \log\frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)}\right)\right]$$
+  references:
+    - "Training language models to follow instructions with human feedback (Ouyang et al., 2022)"
+    - "Direct Preference Optimization: Your Language Model is Secretly a Reward Model (Rafailov et al., 2023)"
+  tags:
+    - RLHF
+    - PPO
+    - DPO
+    - Bradley-Terry
+
+- id: llm_q17
+  domain_id: llm_vlm
+  primary_node_id: llm_rlhf_ppo_dpo
+  secondary_node_ids:
+    - mc_prob_info
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: |-
+    某团队使用 DPO 在 1 万条具身任务规划偏好对上微调一个 SFT 后的 VLM 规划器。他们将温度/正则超参设为 $\beta = 0.01$ 后观察到：训练集偏好 margin 在前 100 步就急剧拉大，但验证集上模型很快开始输出高度重复的模板短句、丢失原有的空间指代与常识推理能力，且相对 SFT 参考模型的 KL 散度暴增。最准确的诊断与调整方向是？
+  options:
+    - id: A
+      text: |-
+        $\beta$ 过小使隐式 KL 约束过弱导致策略偏离 $\pi_{\text{ref}}$；应适度增大 $\beta$ 并调低学习率
+      is_correct: true
+      rationale: |-
+        DPO 中 $\beta$ 对应 RLHF 里的 KL 惩罚系数：$\beta$ 越小越允许策略剧烈漂移去刷高训练偏好差，增大 $\beta$（如 0.1–0.5）可重新锚定 SFT 能力。
+    - id: B
+      text: |-
+        $\beta$ 过大导致梯度被参考模型锁死；应将 $\beta$ 进一步降到 $10^{-5}$ 并多训练几个 epoch
+      is_correct: false
+      misconception: |-
+        方向完全说反了：KL 散度暴增与原有能力丧失正是约束太松的表现；继续降低 $\beta$ 并增加轮数只会让分布漂移与退化更加严重。
+    - id: C
+      text: |-
+        问题出在损失函数保留了 $\log\pi_{\text{ref}}$ 项，直接删除参考策略比值即可消除分布偏移
+      is_correct: false
+      misconception: |-
+        删除参考策略比值等于完全撤掉隐式 KL 锚点，模型将毫无约束地偏离预训练语言与视觉分布（类似纯无约束偏好优化），通常更易崩坏。
+    - id: D
+      text: |-
+        所有偏好数据的 chosen 与 rejected 必然标反了，直接互换两列标签即可恢复推理质量
+      is_correct: false
+      misconception: |-
+        互换标签会让模型主动去拟合劣质规划输出；当前症状是 KL 约束太弱引起的过激优化与分布漂移，而非标签全部颠倒。
+  explanation: |-
+    DPO 损失中超参数 $\beta$ 的本质源自原目标 $\max_\pi \mathbb{E}[r(x,y)] - \beta D_{\text{KL}}(\pi \| \pi_{\text{ref}})$ 中的 **KL 散度惩罚系数**：
+    - **$\beta$ 过大**：隐式 KL 约束过强，策略被牢牢拴在 SFT 参考模型 $\pi_{\text{ref}}$ 附近，难以充分吸收新偏好信号（欠拟合）。
+    - **$\beta$ 过小**（本题 $\beta = 0.01$）：Sigmoid 函数输入项斜率极缓，模型需要把对数概率差 $\log\frac{\pi_\theta(y_w)}{\pi_{\text{ref}}(y_w)} - \log\frac{\pi_\theta(y_l)}{\pi_{\text{ref}}(y_l)}$ 推到极端大才能降低损失，从而触发激进的参数漂移、KL 暴增与灾难性退化。
+    典型 DPO 微调通常从 $\beta \in [0.1, 0.5]$ 及较小的学习率（如 $5\times 10^{-7}$–$5\times 10^{-6}$）起步，同时持续监控验证集 KL 散度与生成多样性。
+  references:
+    - "Direct Preference Optimization: Your Language Model is Secretly a Reward Model (Rafailov et al., 2023)"
+  tags:
+    - DPO
+    - KL Regularization
+    - Alignment Debugging
+
+- id: llm_q18
+  domain_id: llm_vlm
+  primary_node_id: llm_rlhf_ppo_dpo
+  secondary_node_ids:
+    - llm_sft_mechanics
+    - rl_reward_exploration_mbrl
+  difficulty: 4
+  type: scenario_diagnosis
+  stem: |-
+    在一次多步规划助手的 DPO 对齐实验中，训练集偏好准确率（$r_\theta(y_w) > r_\theta(y_l)$）顺利升至 91%，偏好损失稳步下降。但深入检查日志发现两个反常信号：① **正负例**的对数概率 $\log\pi_\theta(y_w|x)$ 和 $\log\pi_\theta(y_l|x)$ **同时大幅下跌**（仅 $y_l$ 跌得更快）；② 生成文本平均长度暴涨为原来的 3 倍且充满冗余废话，下游实际任务成功率反而下降。最贴切的病理诊断与改进方案是？
+  options:
+    - id: A
+      text: |-
+        优化陷入了纯梯度消失死锁；把参考模型 $\pi_{\text{ref}}$ 换成随机初始化网络即可拉升正例概率
+      is_correct: false
+      misconception: |-
+        损失与准确率大幅变动说明梯度远未消失；随机参考模型会彻底破坏 KL 锚定并使隐式奖励丧失意义，无法恢复正例对数概率。
+    - id: B
+      text: |-
+        仅由正例文本过短触发数值下溢；把目标函数改为纯负例惩罚损失即可彻底阻止废话增长
+      is_correct: false
+      misconception: |-
+        双双下跌并非浮点下溢，且去掉正例项的纯负例压制只会更猛烈地把概率质量推向 OOD 冗余输出或垃圾符号。
+    - id: C
+      text: |-
+        出现似然位移与长度利用；可叠加 SFT/NLL 正则并做长度归一化或平衡正负样本长度分布
+      is_correct: true
+      rationale: |-
+        DPO 只约束相对差值而允许两者同跌（Likelihood Displacement），且整句求和 log-prob 易放大长度偏置；加入 NLL 项（如 RPO）与长度控制可缓解。
+    - id: D
+      text: |-
+        成对偏好目标从数学上禁止正例概率上升，唯一解法是丢弃偏好数据回退至未对齐基座
+      is_correct: false
+      misconception: |-
+        DPO 并未禁止正例概率上升，只是没有显式阻止“同降而负例降得更多”的捷径解；通过正则化与长度控制完全可以保留偏好对齐收益。
+  explanation: |-
+    这道题刻画了 DPO 实践中最经典的两种高级病理的叠加：
+    1. **似然位移（Likelihood Displacement）**：DPO 只最大化 $\log\pi_\theta(y_w|x) - \log\pi_\theta(y_l|x)$ 的**相对差值**。当 $y_w$ 与 $y_l$ 词面高度相似（尤其是多步推理或同一策略采样的偏好对）时，最省力的下降方向往往是把两者的概率**同时压低**，把概率质量挤向训练集之外的 OOD 表达（仅确保 $y_l$ 掉得更快）。在 DPO 损失中加入一定权重的正例 SFT/NLL 损失项（如 RPO / DPO+NLL）可直接给 $\log\pi_\theta(y_w|x)$ 提供锚定支撑。
+    2. **长度利用（Length Exploitation）**：偏好数据常存在“更长看起来更详细”的标注意向，叠加未归一化序列对数概率随长度累加的效应，策略学会靠堆砌冗长废话骗取高隐式奖励。可通过控制/平衡偏好对长度分布、采用长度正则或平均对数概率变体（如 SimPO 的长度归一化思想）加以治理。
+  references:
+    - "Unintended Impacts of LLM Alignment on Reasoning: Likelihood Displacement (Razin et al., 2024)"
+    - "SimPO: Simple Preference Optimization with a Reference-Free Reward (Meng et al., 2024)"
+  tags:
+    - DPO
+    - Likelihood Displacement
+    - Length Exploitation
+    - RPO
+
+- id: llm_q19
+  domain_id: llm_vlm
+  primary_node_id: llm_grpo_rlvr
+  secondary_node_ids:
+    - rl_pg_gae
+    - rl_trpo_ppo
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    DeepSeekMath 与 DeepSeek-R1 采用的 **GRPO**（Group Relative Policy Optimization）在推理强化学习中广受欢迎。相比标准 PPO，GRPO 为何能彻底省去独立的 Critic（价值）网络？
+  options:
+    - id: A
+      text: |-
+        将所有采样回答的奖励硬编码为常数 1，从而无需任何基线项来降低策略梯度方差
+      is_correct: false
+      misconception: |-
+        若奖励恒为常数就没有任何优劣信号可学；GRPO 保留真实的轨迹奖励，并通过组内相对统计量作为基线估计优势函数。
+    - id: B
+      text: |-
+        对同一 prompt 采样一组 $G$ 个回答，以组内奖励统计量构造相对优势，替代 Critic 估计基线
+      is_correct: true
+      rationale: |-
+        同题多采样的组内均值充当了天然的去偏差 baseline，免除了维护与策略同规模的 Critic 网络所需的显存和训练开销。
+    - id: C
+      text: |-
+        直接复用冻结参考模型 $\pi_{\text{ref}}$ 的最后一层 hidden state 充当状态价值函数并同步微调
+      is_correct: false
+      misconception: |-
+        参考模型 $\pi_{\text{ref}}$ 必须全程冻结且仅用于计算 KL 约束，并不会被改造成可训练的 Critic 价值网络。
+    - id: D
+      text: |-
+        离线穷举词表空间内所有可能回答序列精确算出全局期望回报，因此在训练中不需要采样
+      is_correct: false
+      misconception: |-
+        自回归序列空间呈指数爆炸（$|V|^L$），不可能穷举；GRPO 恰恰依赖在线对每个 prompt 采样一组 $G$ 条轨迹进行蒙特卡洛估计。
+  explanation: |-
+    在标准 PPO 中，Critic 网络通常与 Actor 策略模型同规模（甚至数十亿到数千亿参数），不仅显存与计算开销接近翻倍，而且在“只有整段长思维链末尾才有单一奖励”的推理任务中极难准确拟合中间每个 token 的状态价值。
+    **GRPO** 的核心简化思路是：针对同一道题（prompt $q$），并行采样一组 $G$ 个完整回答 $\{o_1, \dots, o_G\}$ 并获取各自奖励 $\{r_1, \dots, r_G\}$，直接用组内相对统计量计算该回答的优势：
+    $$\hat{A}_i = \frac{r_i - \text{mean}(\{r_1,\dots,r_G\})}{\text{std}(\{r_1,\dots,r_G\})}$$
+    由于基线仅依赖同一输入 $q$ 的组内其他独立采样，无需再训练昂贵的 Critic 网络即可显著降低策略梯度方差并大幅压缩显存开销。
+  references:
+    - "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models (Shao et al., 2024)"
+    - "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning (DeepSeek-AI, 2025)"
+  tags:
+    - GRPO
+    - Critic-Free
+    - Group Relative Advantage
+
+- id: llm_q20
+  domain_id: llm_vlm
+  primary_node_id: llm_grpo_rlvr
+  secondary_node_ids:
+    - rl_reward_exploration_mbrl
+  difficulty: 3
+  type: single_choice
+  stem: |-
+    在数学推理、代码生成以及带仿真器成功判定的具身任务规划中，近年来常采用 **RLVR**（Reinforcement Learning with Verifiable Rewards）取代基于人类偏好拟合的神经奖励模型（RM）。RLVR 的核心优势在于？
+  options:
+    - id: A
+      text: |-
+        用参数量更大的神经网络替代单元测试或仿真器，以彻底消除规则脚本自身的逻辑偏差
+      is_correct: false
+      misconception: |-
+        RLVR 的本质是**去掉**易受攻击的神经 RM，改用确定性可验证规则、编译器、单测或物理仿真成功判定来提供客观奖励。
+    - id: B
+      text: |-
+        仅适用于单步二分类情感任务，无法在多步代码推理或机器人仿真规划中提供有效反馈
+      is_correct: false
+      misconception: |-
+        相反，数学答案等价校验、代码单元测试与仿真任务成功与否（如物体是否入筐）正是 RLVR 最具代表性的多步长程应用场景。
+    - id: C
+      text: |-
+        保证策略在零探索温度下必然单调收敛，因此彻底不需要维持采样多样性或 KL 监控
+      is_correct: false
+      misconception: |-
+        二值可验证奖励往往非常稀疏，若零探索导致全组采样全错则优势信号直接归零；RLVR 极度依赖充分的采样探索与多样性维持。
+    - id: D
+      text: |-
+        通过客观校验或仿真判定给奖励，减轻神经奖励模型的被黑与漂移
+      is_correct: true
+      rationale: |-
+        确定性验证器不受策略分布偏移影响，难以通过华丽措辞欺骗刷分，能让策略在大量在线试错中持续提升真实任务能力。
+  explanation: |-
+    传统 RLHF 依赖有限人工偏好数据拟合出的神经网络奖励模型（RM）。在线 RL 一旦推进较多步数，策略就会进入 RM 训练集未覆盖的分布区域，迅速学会用冗长、自信却错误的表达骗取虚高分数（**Reward Hacking / Goodhart 定律**）。
+    **RLVR** 将反馈来源替换为可自动、客观检验的外部验证器：例如数学最终答案比对、代码单元测试通过率、形式化定理证明器，或者具身机器人领域里物理仿真器中的任务完成谓词（成功/失败与安全约束）。这类奖励不受策略输出风格欺骗，也不会随分布偏移而退化，因此能支撑大规模长周期强化学习涌现出自我纠错、回溯验证等推理行为。
+  references:
+    - "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning (DeepSeek-AI, 2025)"
+    - "Tülu 3: Pushing Frontiers in Open Language Model Post-Training (Lambert et al., 2024)"
+  tags:
+    - RLVR
+    - Verifiable Rewards
+    - Reward Hacking
+
+- id: llm_q21
+  domain_id: llm_vlm
+  primary_node_id: llm_grpo_rlvr
+  secondary_node_ids:
+    - rl_trpo_ppo
+    - mc_prob_info
+  difficulty: 4
+  type: multi_choice
+  stem: |-
+    在实现和调优 GRPO / RLVR（以及如 Dr. GRPO、DAPO 等改进版）的大规模在线推理训练中，关于**难度偏置**、**长度偏置**与**熵坍塌（Entropy Collapse）**的机理与缓解措施，以下哪些说法是**正确的**？（选出所有正确项）
+  options:
+    - id: A
+      text: |-
+        对组内奖励除以标准差 $\text{std}(r)$ 能完全消除题目难度差异，使中等题与极易题获得严格相同的权重
+      is_correct: false
+      misconception: |-
+        恰好相反：极易或极难题目（如 8 次中 7 对 1 错或 1 对 7 错）的组内标准差极小，除以 $\text{std}(r)$ 反而会把它们的梯度权重相对中等难度题（4 对 4 错）显著放大。
+    - id: B
+      text: |-
+        组内除以标准差会放大极易/极难题（方差小）的优势权重并引入难度偏置，去归一化（如 Dr. GRPO）可缓解
+      is_correct: true
+      rationale: |-
+        对于二值奖励 $p(1-p)$，当 $p\to 0$ 或 $p\to 1$ 时分母 $\sqrt{p(1-p)}$ 趋小导致梯度被不成比例地放大；移除 std 缩放可使更新更无偏。
+    - id: C
+      text: |-
+        按序列自身长度 $1/|o_i|$ 取平均会导致正优势偏爱更短回复、负优势偏爱更长错解，诱发错误答案变长偏置
+      is_correct: true
+      rationale: |-
+        短错误回复被分配了更大的负梯度权重，长错误回复受罚更轻，长此以往策略容易把做不出来的题越写越长。
+    - id: D
+      text: |-
+        在线 RL 后期易出现熵坍塌导致探索枯竭，可通过 Clip-Higher、动态过滤全对/全错组或适度熵正则缓解
+      is_correct: true
+      rationale: |-
+        当所有采样趋于雷同且策略过于自信时熵骤降；放宽上界裁剪（Clip-Higher）提升低概率好 token 探索机会、过滤无方差组可维持有效更新。
+    - id: E
+      text: |-
+        当同一 prompt 的 $G$ 条采样奖励全部相同时，应将组内优势设为 $+\infty$ 以强行锁定当前策略输出
+      is_correct: false
+      misconception: |-
+        全对或全错组的相对优势恒为 0（无对比信号），强行设为 $+\infty$ 会直接导致数值崩溃（`NaN/Inf`）与策略彻底坍塌；实践通常将其跳过或动态重采样。
+  explanation: |-
+    GRPO 在简洁免 Critic 的同时，也暴露出若干细粒度的优化偏置与训练病理（Dr. GRPO、DAPO 等后续研究对此做了系统拆解）：
+    - **标准差归一化带来的难度偏置**：对于伯努利成功奖励，方差为 $p(1-p)$。中等难度题（$p=0.5$）学习信号最丰富，但其标准差最大；极易/极难题方差最小，除以 `std` 后反而放大了罕见偶然事件的优势幅度。Dr. GRPO 建议只减去组内均值而不除以标准差。
+    - **序列级长度平均偏置**：原始 GRPO 目标中对每条回复除以自身长度 $1/|o_i|$。当优势为负时，长错误轨迹每个 token 承担的惩罚反而更轻，诱导模型遇到难题时不断“啰嗦拖延”。改用固定最大长度常量归一化（token-level global normalization）可消除此偏置。
+    - **熵坍塌与全零组浪费**：随训练推进，策略分布迅速尖锐化导致探索停滞（Entropy Collapse）；同时大量全对/全错组（$\text{std}=0$）不产生有效梯度。工程上常用提高 PPO 上界裁剪阈值（Clip-Higher）、适度熵正则以及动态采样过滤（Dynamic Sampling）保持探索与吞吐效率。
+  references:
+    - "Understanding R1-Zero-Like Training: A Critical Perspective (Dr. GRPO, Liu et al., 2025)"
+    - "DAPO: An Open-Source LLM Reinforcement Learning System at Scale (Yu et al., 2025)"
+  tags:
+    - GRPO
+    - Dr. GRPO
+    - DAPO
+    - Entropy Collapse
+    - Length Bias
+
+- id: llm_q22
+  domain_id: llm_vlm
+  primary_node_id: llm_vlm_agents
+  secondary_node_ids:
+    - ml_arch_inductive
+    - ml_loss_contrastive
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    开源视觉语言模型（如 LLaVA、PaliGemma、Qwen-VL）以及在此基础上扩展出的 VLA（如 OpenVLA、$\pi_0$）通常采用“ViT + Projector + LLM”经典三段式架构。关于**图像是如何接入大语言模型**的，下列哪项表述最准确？
+  options:
+    - id: A
+      text: |-
+        先调用 OCR 模块将整张图像转成纯文字摘要，再丢弃所有视觉特征向量只把文字送给 LLM
+      is_correct: false
+      misconception: |-
+        纯文字转写会丢失海量空间位置、几何姿态、物体颜色纹理与抓握接触信息，完全无法支撑细粒度视觉理解与机器人操作。
+    - id: B
+      text: |-
+        把原始 RGB 像素值逐个直接映射为自然语言词表 ID，查表进入 LLM 的文本 Embedding 层
+      is_correct: false
+      misconception: |-
+        原始像素数量巨大（如 $384\times 384\times 3$ 达数十万数值），直接逐像素离散查表既没有语义抽象也会导致序列长度彻底爆炸。
+    - id: C
+      text: |-
+        ViT 切 patch 编码后经 Projector 对齐维度，再与文本 token 拼接输入 LLM
+      is_correct: true
+      rationale: |-
+        视觉编码器（如 SigLIP/CLIP-ViT）提取空间特征序列，线性/MLP Projector 将其映射到 LLM 隐藏维度空间实现统一自注意力交互。
+    - id: D
+      text: |-
+        把 LLM 的全部自注意力层替换为固定 $3\times 3$ 图像卷积核，使整个模型变成纯卷积网络
+      is_correct: false
+      misconception: |-
+        VLM 保留 LLM 原有的 Transformer 自注意力主干以继承语言推理与长程依赖能力，仅通过前置视觉编码器与对齐投影器接入视觉模态。
+  explanation: |-
+    主流 VLM/VLA 的多模态接入流水线十分清晰：
+    1. **Vision Encoder（如 CLIP-ViT、SigLIP）**：将图像切分为固定大小的 patch（如 $14\times 14$ 像素），编码为包含语义与空间特征的连续向量序列（视觉 tokens）。
+    2. **Modal Projector（连接器）**：常采用两层 MLP、线性投影或 Q-Former/空间下采样融合层，将视觉特征维度从 $d_{\text{vis}}$ 映射对齐到 LLM 的词嵌入维度 $d_{\text{llm}}$（有时同时压缩视觉 token 数量以控制推理延迟）。
+    3. **LLM Backbone**：把投影后的视觉 token 与文本指令 token 沿序列维度拼接在一起，送入同一个 Transformer 主干进行联合建模，最终自回归输出回答或交由动作头生成机器人控制动作。
+  references:
+    - "Visual Instruction Tuning (LLaVA, Liu et al., 2023)"
+    - "OpenVLA: An Open-Source Vision-Language-Action Model (Kim et al., 2024)"
+  tags:
+    - VLM Architecture
+    - ViT
+    - Projector
+    - Multimodal Tokens
+
+- id: llm_q23
+  domain_id: llm_vlm
+  primary_node_id: llm_vlm_agents
+  secondary_node_ids:
+    - inf_roofline_kvcache
+    - emb_vla_finetune_grounding
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    在桌面精细操作（如辨认小螺丝、读仪表刻度、读取包装标签）或长宽比悬殊的文档场景中，若把原图直接强行压扁缩放到低分辨率（如 $224\times 224$），VLM 极易发生空间误判与文字漏读。为此 LLaVA-NeXT、Qwen-VL 等引入了 **AnyRes 动态切图（Dynamic Tiling）**策略，其核心工作机理是？
+  options:
+    - id: A
+      text: |-
+        按原图长宽比切分为若干高分辨率局部子图并保留缩略全局图，兼顾细粒度细节与全局布局
+      is_correct: true
+      rationale: |-
+        局部瓦片（tiles）避免高频细节与文字被下采样抹平，低分辨率全局缩略图则确保跨子图的空间拓扑与物体相对关系不丢失。
+    - id: B
+      text: |-
+        将任意尺寸原图统一双线性降采样至 $64\times 64$，使每张图片只占 1 个 token 从而零成本推理
+      is_correct: false
+      misconception: |-
+        极端降采样会把小物体和文字彻底压成马赛克，正好背离了 AnyRes 解决高分辨率细节丢失的设计初衷。
+    - id: C
+      text: |-
+        随机裁掉 90% 的图像边缘区域且不保留全局视图，专门用于主动丢弃背景中所有物体坐标
+      is_correct: false
+      misconception: |-
+        操作与推理任务绝不能随机丢弃 90% 的画面，否则目标物体与夹爪极易被裁出视野，且失去全局位置锚点。
+    - id: D
+      text: |-
+        只在连续视频帧之间执行光流插帧生成中间帧，不会改变任意单帧图像送入 ViT 的 token 数
+      is_correct: false
+      misconception: |-
+        AnyRes 是面向单张高分辨率静态图像的空间自适应切分机制，切出的多个局部子图会显著增加单帧视觉 token 总数与 Prefill/KV 开销。
+  explanation: |-
+    固定低分辨率缩放对具身操作和精细视觉问答是致命瓶颈：小物体可能只占几个像素，长宽比失真还会扭曲空间几何判断。**AnyRes（Dynamic High Resolution）**的核心设计在于：
+    - 从预定义的网格集合中选择最匹配原图纵横比的分块方案（如 $2\times 2$、$1\times 3$），将高分辨率原图切分为若干适配 ViT 原生尺寸的**局部子图（Local Tiles）**，保留清晰边缘与文字细节；
+    - 额外附带一张完整原图缩放而成的**全局缩略图（Global Overview）**，提供跨子图的整体场景布局与物体相对方位。
+    需要注意的是，AnyRes 的显著收益伴随着工程权衡：单帧视觉 token 数量会随子图数成倍增长，直接推高 VLM Prefill 计算量与 KV Cache 显存，因此在高频闭环 VLA 部署中必须权衡清晰度与实时延迟。
+  references:
+    - "LLaVA-NeXT: Improved reasoning, OCR, and world knowledge (Liu et al., 2024)"
+    - "InternVL 1.5 / Qwen2-VL: Enhancing Vision-Language Model's Perception (2024)"
+  tags:
+    - AnyRes
+    - Dynamic Tiling
+    - High-Resolution VLM
+    - Spatial Bottleneck
+
+- id: llm_q24
+  domain_id: llm_vlm
+  primary_node_id: llm_vlm_agents
+  secondary_node_ids:
+    - emb_bc_dagger_shift
+    - emb_sys12_async_control
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: |-
+    某团队构建了一个基于 VLM 的家居机器人多步任务 Agent，在单步子命令（如“抓起红杯子”“打开抽屉”）上评测成功率高达 92%，但串联执行 12 步长程任务时端到端成功率暴跌至不足 30%。日志分析发现：所有历史失败工具调用的冗长 JSON 报错堆栈以及十余张早已过期的腕部视角图片被原封不动地堆在上下文窗口里，一旦第 3 步抓取滑脱，Agent 后续会反复复述旧的错误物体 ID 并不断偏离真实环境状态。最有效的诊断与系统改进是？
+  options:
+    - id: A
+      text: |-
+        完整保留全部历史报错堆栈和过期截图，仅将解码温度提高到 1.5 以期随机跳出死循环
+      is_correct: false
+      misconception: |-
+        极高采样温度只会同时破坏合法工具调用格式与精准参数输出，且完全没有消除干扰注意力的过期视觉历史与冗余报错噪声。
+    - id: B
+      text: |-
+        存在误差累积与上下文污染；应引入状态摘要压缩、过期观测裁剪与闭环验证/重规划机制
+      is_correct: true
+      rationale: |-
+        若单步独立准确率 $0.92$，12 步无纠偏乘积已跌至 $0.92^{12}\approx 36.8\%$，再叠加冗余噪声引发注意力稀释与状态错觉，必须做记忆管理与纠偏。
+    - id: C
+      text: |-
+        关闭所有中途视觉观测反馈，改为第 0 步一次性盲写全部 12 步动作指令并严格执行到底
+      is_correct: false
+      misconception: |-
+        彻底开环执行完全丧失了对第 3 步滑脱等物理扰动的感知与恢复能力，在真实不确定环境中长程成功率通常会跌得更低。
+    - id: D
+      text: |-
+        单步 92% 已达物理上限，长程失败纯粹源于网络带宽不足，将并发请求数翻倍即可解决
+      is_correct: false
+      misconception: |-
+        增大并发请求吞吐不会修复单条任务链路内部的上下文污染、状态漂移与复合误差数学规律。
+  explanation: |-
+    多步 VLM/LLM Agent 面临两个相互放大的核心系统瓶颈：
+    1. **复合误差（Compounding Error）**：即便各步独立，单步成功率 $p=0.92$ 在 $T=12$ 步后开环成功率也会迅速衰减至 $0.92^{12} \approx 36.8\%$；且在物理具身环境中，一步失误会把机器人带入分布外状态，实际衰减速度往往远超独立假设。
+    2. **上下文污染（Context Pollution）**：长期堆积大量过期图像 token、失败工具调用与冗余报错堆栈，既大幅稀释了注意力权重并诱发模型“抄作业式”复述旧 ID，又加重了 KV Cache 延迟。
+    工程上最有效的缓解组合包括：**结构化状态摘要与滑动记忆压缩**（只留当前真实世界状态与关键里程碑）、**及时裁剪过期历史图像**（突出最新视觉帧）、以及在每步或关键节点接入**客观执行验证与局部重规划闭环**（检测到滑脱立即触发回退修复而非沿错误轨迹继续执行）。
+  references:
+    - "ReAct: Synergizing Reasoning and Acting in Language Models (Yao et al., 2022)"
+    - "Inner Monologue: Embodied Reasoning through Planning with Language Models (Huang et al., 2022)"
+  tags:
+    - VLM Agent
+    - Compounding Error
+    - Context Pollution
+    - Replanning

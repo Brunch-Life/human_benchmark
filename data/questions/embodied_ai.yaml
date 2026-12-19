@@ -1,0 +1,2593 @@
+- id: emb_q01
+  domain_id: embodied_ai
+  primary_node_id: emb_frames_se3
+  secondary_node_ids:
+    - mc_linalg_svd
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在机器人控制中，我们常用齐次变换矩阵 ${}^{A}T_{B} \in SE(3)$ 表示坐标系 $\{B\}$ 相对于坐标系 $\{A\}$ 的位姿（它同时把 $\{B\}$ 系下的齐次点坐标映射到 $\{A\}$ 系下：${}^{A}p = {}^{A}T_{B}\,{}^{B}p$）。已知基座到末端的变换 ${}^{\text{base}}T_{\text{ee}}$，以及腕部相机相对于末端的安装变换 ${}^{\text{ee}}T_{\text{cam}}$。若视觉检测给出目标物体在相机系下的齐次坐标 ${}^{\text{cam}}p$，要把该点变换到基座坐标系下，应使用哪个公式？
+  options:
+    - id: A
+      text: |-
+        ${}^{\text{base}}p = {}^{ \text{ee}}T_{\text{cam}}\,{}^{\text{base}}T_{\text{ee}}\,{}^{\text{cam}}p$，先左乘相机外参再左乘末端正运动学矩阵。
+      is_correct: false
+      misconception: |-
+        混淆了矩阵乘法的右到左下标消元顺序：${}^{\text{base}}T_{\text{ee}}$ 的输入必须是末端系坐标，直接乘以 ${}^{\text{cam}}p$ 会导致参考系不匹配。
+    - id: B
+      text: |-
+        ${}^{\text{base}}p = ({}^{\text{base}}T_{\text{ee}})^{-1}\,{}^{\text{ee}}T_{\text{cam}}\,{}^{\text{cam}}p$，因为刚体变换从子系到父系必须取逆。
+      is_correct: false
+      misconception: |-
+        误把 ${}^{\text{base}}T_{\text{ee}}$ 的作用方向记反了：它本来就是将末端系点映射到基座系，取逆后会变成基座到末端的变换。
+    - id: C
+      text: |-
+        ${}^{\text{base}}p = {}^{\text{base}}T_{\text{ee}}\,{}^{\text{ee}}T_{\text{cam}}\,{}^{\text{cam}}p$，按从右向左顺序完成 $\text{cam} \to \text{ee} \to \text{base}$ 映射。
+      is_correct: true
+      rationale: |-
+        遵循相邻上下标相消规则：${}^{\text{ee}}T_{\text{cam}}\,{}^{\text{cam}}p$ 先得到 ${}^{\text{ee}}p$，再左乘 ${}^{\text{base}}T_{\text{ee}}$ 得到 ${}^{\text{base}}p$。
+    - id: D
+      text: |-
+        ${}^{\text{base}}p = {}^{\text{base}}T_{\text{ee}}\,({}^{\text{ee}}T_{\text{cam}})^{-1}\,{}^{\text{cam}}p$，需先抵消腕部相机的固定安装偏置再左乘末端正运动学矩阵。
+      is_correct: false
+      misconception: |-
+        $({}^{\text{ee}}T_{\text{cam}})^{-1} = {}^{\text{cam}}T_{\text{ee}}$ 是把末端系点转到相机系，作用在 ${}^{\text{cam}}p$ 上属于参考系错配。
+  explanation: |-
+    **$SE(3)$ 变换链的“下标接龙”直觉**：
+    - 记 ${}^{A}T_{B} = \begin{bmatrix} {}^{A}R_{B} & {}^{A}t_{B} \\ 0^\top & 1 \end{bmatrix}$，它满足一个非常好记的约定：右乘列向量时，**右侧下标与向量左上标一致即可消去**，结果为左侧上标。
+    - 本题中已知目标点在相机系下为 ${}^{\text{cam}}p$：
+      1. 第一步左乘 ${}^{\text{ee}}T_{\text{cam}}$，把相机系点转为末端系点：${}^{\text{ee}}p = {}^{\text{ee}}T_{\text{cam}}\,{}^{\text{cam}}p$；
+      2. 第二步再左乘 ${}^{\text{base}}T_{\text{ee}}$，把末端系点转为基座系点：${}^{\text{base}}p = {}^{\text{base}}T_{\text{ee}}\,{}^{\text{ee}}p$。
+    - 合并即得 ${}^{\text{base}}p = {}^{\text{base}}T_{\text{ee}}\,{}^{\text{ee}}T_{\text{cam}}\,{}^{\text{cam}}p$。三维刚体变换矩阵乘法不满足交换律，调换顺序不仅旋转轴会错位，平移向量也会在错误的坐标系下叠加。
+  references:
+    - "Lynch & Park, Modern Robotics: Mechanics, Planning, and Control, Ch. 3 (Rigid-Body Motions)"
+  tags:
+    - SE(3)
+    - Transform Chain
+    - Homogeneous
+
+- id: emb_q02
+  domain_id: embodied_ai
+  primary_node_id: emb_frames_se3
+  secondary_node_ids:
+    - mc_linalg_svd
+  type: code_debug
+  difficulty: 2
+  code_language: python
+  stem: |-
+    某同学写了一个工具函数，用于把基座坐标系下规划好的路点批量变换到腕部相机坐标系，以便叠加投影到相机图像上。在单位姿态或仅平移的测试样例上该函数完全正常；但在机械臂真实大角度转动后，投影到图像上的路点严重偏移，且校验 `T_cam_base @ T_base_cam` 偏离单位阵。请找出代码中唯一的原因：
+  code_snippet: |-
+    import numpy as np
+
+    def invert_se3(T: np.ndarray) -> np.ndarray:
+        # T: (4, 4) homogeneous transform
+        R = T[:3, :3]
+        t = T[:3, 3]
+        T_inv = np.eye(4, dtype=T.dtype)
+        T_inv[:3, :3] = R.T
+        T_inv[:3, 3] = -R.T @ t
+        return T_inv
+
+    def project_base_to_cam(
+        pts_base: np.ndarray,
+        T_base_ee: np.ndarray,
+        T_ee_cam: np.ndarray,
+    ) -> np.ndarray:
+        # pts_base: (N, 3); T_base_ee, T_ee_cam: (4, 4)
+        T_base_ee_inv = invert_se3(T_base_ee)
+        T_ee_cam_inv = invert_se3(T_ee_cam)
+        T_cam_base = T_base_ee_inv @ T_ee_cam_inv
+        ones = np.ones((pts_base.shape[0], 1), dtype=pts_base.dtype)
+        pts_h = np.concatenate([pts_base, ones], axis=-1)
+        return (T_cam_base @ pts_h.T).T[:, :3]
+  options:
+    - id: A
+      text: |-
+        `invert_se3` 中的平移求逆符号写反了，第 9 行应改为 `T_inv[:3, 3] = R.T @ t`，否则在经过旋转后平移偏移方向会反向翻倍。
+      is_correct: false
+      misconception: |-
+        对刚体变换 $T = (R, t)$，其解析逆为 $(R^\top, -R^\top t)$，因为 $R^\top(Rp + t) - R^\top t = p$；去掉负号反而会导致纯平移测试都失败。
+    - id: B
+      text: |-
+        第 20 行逆变换连乘顺序写反了，应改为 `T_ee_cam_inv @ T_base_ee_inv`。
+      is_correct: true
+      rationale: |-
+        已知 ${}^{\text{base}}T_{\text{cam}} = {}^{\text{base}}T_{\text{ee}}\,{}^{\text{ee}}T_{\text{cam}}$，由 $(AB)^{-1}=B^{-1}A^{-1}$ 得 ${}^{\text{cam}}T_{\text{base}} = ({}^{\text{ee}}T_{\text{cam}})^{-1}({}^{\text{base}}T_{\text{ee}})^{-1}$。
+    - id: C
+      text: |-
+        第 23 行转置方向有误，对行向量批量矩阵乘应写成 `pts_h @ T_cam_base` 才能得到相机系下的三维点。
+      is_correct: false
+      misconception: |-
+        `pts_h` 形状为 `(N, 4)`，`pts_h.T` 为 `(4, N)`，`T_cam_base @ pts_h.T` 再转置等价于 `pts_h @ T_cam_base.T`；写成 `pts_h @ T_cam_base` 会丢掉平移分量。
+    - id: D
+      text: |-
+        `invert_se3` 不能用 `R.T` 替代 `np.linalg.inv(R)`，因为齐次矩阵的左上角旋转子块通常并不满足正交性。
+      is_correct: false
+      misconception: |-
+        合法的 $SE(3)$ 齐次矩阵左上角 $R \in SO(3)$ 恒满足正交性 $R^{-1} = R^\top$；使用 `R.T` 不仅数学精确，而且数值更稳定、开销更小。
+  explanation: |-
+    **矩阵连乘求逆的经典“穿脱袜子”法则**：
+    - 已知正向链式变换为：
+      $${}^{\text{base}}T_{\text{cam}} = {}^{\text{base}}T_{\text{ee}}\,{}^{\text{ee}}T_{\text{cam}}$$
+    - 根据矩阵逆的性质 $(AB)^{-1} = B^{-1}A^{-1}$，逆变换链必须倒序相乘：
+      $${}^{\text{cam}}T_{\text{base}} = ({}^{\text{base}}T_{\text{cam}})^{-1} = ({}^{\text{ee}}T_{\text{cam}})^{-1}\,({}^{\text{base}}T_{\text{ee}})^{-1} = {}^{\text{cam}}T_{\text{ee}}\,{}^{\text{ee}}T_{\text{base}}$$
+    - **为什么纯平移测试容易漏检？** 当两个矩阵的旋转部分均为单位阵 $I$ 时，三维平移向量加法满足交换律，于是 $A^{-1}B^{-1}$ 与 $B^{-1}A^{-1}$ 结果完全相同！一旦机械臂发生大角度转动，非交换性立刻暴露，`T_base_ee_inv @ T_ee_cam_inv` 不仅参考系对不上，而且 `T_cam_base @ T_base_cam != I`。
+    - 工程中强烈建议给每个变换变量采用 `${parent}_T_${child}` 命名法，检查相邻名字是否首尾相接就能在写代码时一眼拦住绝大多数顺序 Bug。
+  references:
+    - "Lynch & Park, Modern Robotics, Ch. 3.3 (Homogeneous Transformation Matrices)"
+    - "SciPy Spatial Transform / ROS2 tf2 Conventions"
+  tags:
+    - SE(3)
+    - Transform Chain
+    - Inverse Transform
+
+- id: emb_q03
+  domain_id: embodied_ai
+  primary_node_id: emb_frames_se3
+  secondary_node_ids:
+    - emb_3d_spatial_perception
+    - mc_linalg_svd
+  type: single_choice
+  difficulty: 3
+  stem: |-
+    在搭建机械臂视觉抓取系统时，需要对相机进行手眼标定（Hand-Eye Calibration）。若分别采用眼在手上（Eye-in-Hand，相机固定于腕部）和眼在手外（Eye-to-Hand，相机固定于桌边支架）两种安装方式，用棋盘格/AprilTag 标定板求解 $AX = XB$ 时，关于两者待求未知矩阵 $X$ 的物理含义、相对运动定义以及误差传播特点，哪项表述最准确？
+  options:
+    - id: A
+      text: |-
+        两种配置下 $X$ 都表示相机系到基座系的固定外参 ${}^{\text{base}}T_{\text{cam}}$，且只需将标定板放在末端移动并保证 $A, B$ 取值完全一致即可直接复用同一求解器。
+      is_correct: false
+      misconception: |-
+        Eye-in-Hand 中相机随末端运动，${}^{\text{base}}T_{\text{cam}}$ 不是常量；待求固定外参是 ${}^{\text{ee}}T_{\text{cam}}$，与 Eye-to-Hand 的 ${}^{\text{base}}T_{\text{cam}}$ 完全不同。
+    - id: B
+      text: |-
+        Eye-in-Hand 只要把标定板贴死在桌面并采集多组纯平移末端位姿，就可以唯一解出旋转矩阵 $R_X$ 与平移向量 $t_X$，无需激励多轴旋转。
+      is_correct: false
+      misconception: |-
+        在 $AX = XB$（Tsai-Lenz / Park-Martin）中，若所有机械臂运动均为纯平移（$R_A = I$），方程退化为无法约束 $R_X$ 的奇异系统；至少需要绕两个非平行轴旋转才能唯一可观。
+    - id: C
+      text: |-
+        Eye-to-Hand 即使相机支架发生轻微碰撞偏转，只要机器人正运动学编码器仍然准确，就无需重新标定；而 Eye-in-Hand 必须在每次抓取目标切换时重新求解 $AX = XB$。
+      is_correct: false
+      misconception: |-
+        支架偏转直接改变 Eye-to-Hand 的 ${}^{\text{base}}T_{\text{cam}}$，必须重新标定；而 Eye-in-Hand 的 ${}^{\text{ee}}T_{\text{cam}}$ 是固连刚体变换，标定一次后对所有关节姿态均有效。
+    - id: D
+      text: |-
+        Eye-in-Hand 求 ${}^{\text{ee}}T_{\text{cam}}$，Eye-to-Hand 求 ${}^{\text{base}}T_{\text{cam}}$；后者令 $A$ 取 ${}^{\text{ee}}T_{\text{base}}$ 相对运动即可。
+      is_correct: true
+      rationale: |-
+        利用标定板相对静止（Eye-in-Hand）或相机相对基座静止（Eye-to-Hand）构造闭环等式，均能统一消去未知固定量并化归为标准 $AX = XB$ 方程。
+  explanation: |-
+    **手眼标定 $AX = XB$ 的闭环推导对比**：
+    - **Eye-in-Hand（眼在手上）**：相机固连末端，标定板固定在桌面。对任意两组采样 $(1, 2)$，标定板在基座下不变：
+      $${}^{\text{base}}T_{\text{ee}}^{(1)} X {}^{\text{cam}}T_{\text{tag}}^{(1)} = {}^{\text{base}}T_{\text{ee}}^{(2)} X {}^{\text{cam}}T_{\text{tag}}^{(2)}, \quad X = {}^{\text{ee}}T_{\text{cam}}$$
+      移项得 $\underbrace{\big({}^{\text{base}}T_{\text{ee}}^{(2)}\big)^{-1}{}^{\text{base}}T_{\text{ee}}^{(1)}}_{A} X = X \underbrace{{}^{\text{cam}}T_{\text{tag}}^{(2)}\big({}^{\text{cam}}T_{\text{tag}}^{(1)}\big)^{-1}}_{B}$。
+    - **Eye-to-Hand（眼在手外）**：相机固定在桌面，标定板固连末端。相机在基座下不变，把正运动学替换为 ${}^{\text{ee}}T_{\text{base}} = ({}^{\text{base}}T_{\text{ee}})^{-1}$ 即可化归完全同构的 $AX = XB$，此时待求 $X = {}^{\text{base}}T_{\text{cam}}$。
+    - **关键工程约束**：求解 $R_A R_X = R_X R_B$ 与 $(R_A - I)t_X = R_X t_B - t_A$ 要求机械臂运动包含至少**两个旋转轴不平行的较大角度旋转**，否则方程秩亏、平移误差沿旋转轴方向被剧烈放大；且远距 Eye-to-Hand 下微小旋转外参误差会随工作距离 $L$ 以 $L\Delta\theta$ 线性放大到抓取点上。
+  references:
+    - "Tsai & Lenz, A New Technique for Fully Autonomous and Efficient 3D Robotics Hand/Eye Calibration (IEEE TRO 1989)"
+    - "Park & Martin, Robot Sensor Calibration: Solving AX=XB on the Euclidean Group (IEEE TRO 1994)"
+  tags:
+    - Eye-in-Hand
+    - Eye-to-Hand
+    - Hand-Eye Calibration
+    - SE(3)
+
+- id: emb_q04
+  domain_id: embodied_ai
+  primary_node_id: emb_rotations_quat_6d
+  secondary_node_ids:
+    - emb_frames_se3
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    初学者在描述机械臂末端姿态时，常从最直观的欧拉角（Roll-Pitch-Yaw）转向四元数（Quaternion）。关于欧拉角万向锁（Gimbal Lock）与单位四元数的核心直觉，下列哪项表述最准确？
+  options:
+    - id: A
+      text: |-
+        欧拉角在中间轴达 $\pm 90^\circ$ 时首尾轴重合丢失一个自由度；单位四元数以单位模长约束无奇异点表示 $SO(3)$。
+      is_correct: true
+      rationale: |-
+        万向锁是 3 参数欧拉角的参数化奇异性；单位四元数位于 3-球面 $S^3$ 上，不存在局部自由度退化奇异点，且插值（SLERP）平滑自然。
+    - id: B
+      text: |-
+        万向锁是指机械臂物理关节撞到了限位开关而无法继续转动；改用单位四元数后，就能在硬件层面消除关节机械限位并额外增加一个真实旋转自由度。
+      is_correct: false
+      misconception: |-
+        万向锁纯粹是三维旋转数学参数化的奇异性，与物理关节限位无关；刚体三维旋转本质始终只有 3 个自由度，四元数的 4 个参数受 $\|q\|=1$ 约束。
+    - id: C
+      text: |-
+        单位四元数只需要 3 个自由分量就能唯一表示每个三维旋转，因此在实际程序中可以任意缩放四元数各分量而不影响其对应的物理旋转矩阵。
+      is_correct: false
+      misconception: |-
+        用于旋转计算的四元数必须满足单位模长 $\|q\|=1$（非零标量缩放确实不改变对应旋转，但直接把任意 4 个分量代入标准旋转公式会改变行列式与长度）。
+    - id: D
+      text: |-
+        在俯仰角接近 $0^\circ$ 时欧拉角会出现万向锁，此时滚转轴和偏航轴完全垂直；因此只有靠近水平桌面操作时才需要考虑换用四元数。
+      is_correct: false
+      misconception: |-
+        在标准 ZYX 欧拉角下，$0^\circ$ 俯仰角反而是三轴正交、最远离奇异点的位置；万向锁发生在中间俯仰角接近 $\pm 90^\circ$ 使 X 轴与 Z 轴重合时。
+  explanation: |-
+    **欧拉角为什么会“锁死”？**
+    - 以常见的 ZYX（Yaw-Pitch-Roll）欧拉角为例，旋转按偏航（Z）、俯仰（Y）、滚转（X）依次复合。当中间轴 Pitch 转到 $+90^\circ$ 或 $-90^\circ$ 时，第一次绕 Z 轴和第三次绕 X 轴在空间中重合到同一条物理轴上，此时微调 Roll 与微调 Yaw 产生完全相同的转动效果，系统在参数空间里丢失了一个瞬时旋转自由度，即**万向锁（Gimbal Lock）**。
+    - 在万向锁附近做平滑插值或求导时，极小的物理姿态变化会导致 Roll/Yaw 瞬间跳变 $180^\circ$，引起机械臂剧烈甩动或策略训练梯度爆炸。
+    - **单位四元数的优势**：用 $q = (w, x, y, z)$ 且 $w^2 + x^2 + y^2 + z^2 = 1$ 表示旋转，全局无万向锁奇异点，复合成乘法仅需 16 次实数乘法，且球面线性插值（SLERP）能给出沿最短测地弧的匀速旋转。
+  references:
+    - "Lynch & Park, Modern Robotics, Ch. 3.2 & Appendix B (Unit Quaternions)"
+  tags:
+    - Gimbal Lock
+    - Euler Angles
+    - Quaternion
+    - SO(3)
+
+- id: emb_q05
+  domain_id: embodied_ai
+  primary_node_id: emb_rotations_quat_6d
+  secondary_node_ids:
+    - mc_linalg_svd
+  type: code_debug
+  difficulty: 2
+  code_language: python
+  stem: |-
+    某研究员按 Zhou et al. (2019) 实现 `rot6d_to_matrix`，将策略网络输出的 6D 旋转向量映射为合法旋转矩阵 $R \in SO(3)$。单元测试传入标准单位正交基向量时全部通过；但在真实神经网络训练中，下游仿真器频繁报错 `Invalid rotation matrix: orthogonality violated`。请找出代码中唯一的关键问题：
+  code_snippet: |-
+    import torch
+    import torch.nn.functional as F
+
+    def rot6d_to_matrix(rot6d: torch.Tensor, eps: float = 1e-8) -> torch.Tensor:
+        # rot6d: (..., 6) -> output: (..., 3, 3)
+        a1 = rot6d[..., 0:3]
+        a2 = rot6d[..., 3:6]
+
+        # Step 1: normalize first vector
+        b1 = F.normalize(a1, dim=-1, eps=eps)
+
+        # Step 2: orthogonalize second vector and normalize
+        dot = (a1 * a2).sum(dim=-1, keepdim=True)
+        b2 = F.normalize(a2 - dot * b1, dim=-1, eps=eps)
+
+        # Step 3: third column via cross product
+        b3 = torch.cross(b1, b2, dim=-1)
+
+        return torch.stack((b1, b2, b3), dim=-1)
+  options:
+    - id: A
+      text: |-
+        第 17 行叉乘顺序反了，应改成 `torch.cross(b2, b1, dim=-1)`，否则生成的矩阵行列式 $\det(R)$ 恒等于 $-1$。
+      is_correct: false
+      misconception: |-
+        按列堆叠 $[b_1, b_2, b_3]$ 构成右手系时，$b_3 = b_1 \times b_2$ 恰使 $\det(R) = +1$；改成 `cross(b2, b1)` 反而得到反射矩阵。
+    - id: B
+      text: |-
+        第 19 行堆叠轴向不对，应改成 `dim=-2` 才能让三个正交基向量作为旋转矩阵的三列存在。
+      is_correct: false
+      misconception: |-
+        对形状 `(..., 3)` 的三个向量执行 `torch.stack(..., dim=-1)` 正是沿着最后一维（列方向）排列成列向量；`dim=-2` 会生成转置矩阵 $R^\top$。
+    - id: C
+      text: |-
+        第 13 行投影误用了未归一化的 `a1`，应改为 `dot = (b1 * a2).sum(dim=-1, keepdim=True)`。
+      is_correct: true
+      rationale: |-
+        $a_2$ 在 $b_1$ 方向的投影为 $(b_1^\top a_2)b_1$；误用 `a1` 会多乘一个 $\|a_1\|_2$ 因子，导致 $\|a_1\|_2 \neq 1$ 时 $b_2$ 与 $b_1$ 不再正交。
+    - id: D
+      text: |-
+        第 17 行后必须显式再执行一次 `b3 = F.normalize(b3, dim=-1)`，因为两个正交单位向量叉乘后的模长在三维欧氏空间中恒等于 $\sqrt{2}$。
+      is_correct: false
+      misconception: |-
+        互相正交的单位向量满足 $\|b_1 \times b_2\| = \|b_1\|\|b_2\|\sin 90^\circ = 1$；`b3` 模长偏离 1 只是因为前一步 `b1` 与 `b2` 并非正交。
+  explanation: |-
+    **Gram-Schmidt 正交化中最典型的“单测隐身”Bug**：
+    - Zhou 6D 旋转表征的标准公式为：
+      $$b_1 = \frac{a_1}{\|a_1\|_2}, \quad b_2 = \frac{a_2 - (b_1^\top a_2)\,b_1}{\|a_2 - (b_1^\top a_2)\,b_1\|_2}, \quad b_3 = b_1 \times b_2$$
+    - 若第 13 行把 `b1` 误写成未归一化的 `a1`，则去投影后的向量与 `b1` 的内积为：
+      $$b_1^\top\big(a_2 - (a_1^\top a_2)\,b_1\big) = (1 - \|a_1\|_2)\,(b_1^\top a_2)$$
+    - 在手写单测里，人往往习惯构造 `a1 = [1, 0, 0]`、`a2 = [0, 1, 0]` 这类单位正交向量，此时 $\|a_1\|_2 = 1$ 恰好让误差项归零！一旦接上真实神经网络，输出向量模长随训练任意波动，$b_1$ 与 $b_2$ 夹角不再是 $90^\circ$，最终 $R^\top R \neq I$、$\det(R) \neq 1$。
+  references:
+    - "Zhou et al., On the Continuity of Rotation Representations in Neural Networks (CVPR 2019)"
+  tags:
+    - 6D Rotation
+    - Gram-Schmidt
+    - SO(3)
+
+- id: emb_q06
+  domain_id: embodied_ai
+  primary_node_id: emb_rotations_quat_6d
+  secondary_node_ids:
+    - mc_linalg_svd
+    - ml_loss_contrastive
+  type: single_choice
+  difficulty: 3
+  stem: |-
+    在训练模仿学习策略直接回归末端姿态时，若采用单位四元数 $q \in S^3$ 作为输出，并在每个时间步使用标准欧氏均方误差 $\mathcal{L} = \|q_{\text{pred}} - q_{\text{gt}}\|_2^2$ 进行监督，往往会观察到在一条平滑旋转的演示轨迹中，模型突然在某些姿态处预测失真甚至输出接近零向量。哪项分析最准确地解释了这一现象及其根治方案？
+  options:
+    - id: A
+      text: |-
+        这是因为四元数分量值域为 $[-1, 1]$，直接用 MSE 损失会让梯度在接近 $0$ 处消失；只要在网络末端加 `tanh` 激活并把学习率放大 10 倍，就能消除跨半球跳变。
+      is_correct: false
+      misconception: |-
+        MSE 在预测靠近目标时梯度自然变小，这并非导致预测跳变或输出接近零向量的原因；`tanh` 无法解决 $q$ 与 $-q$ 表示同一旋转的拓扑歧义。
+    - id: B
+      text: |-
+        单位四元数对 $SO(3)$ 双重覆盖（$q$ 与 $-q$ 同义），跨半球标签反号使 MSE 惩罚高达 $4$ 并拉向零；可用符号不变损失或 6D 旋转消除。
+      is_correct: true
+      rationale: |-
+        对同一物理旋转 $q$ 与 $-q$ 距离为 $\|q - (-q)\|_2^2 = 4$，确定性网络最小化均方误差会输出 $(q + (-q))/2 = 0$，改用 $1 - (q_{\text{pred}}^\top q_{\text{gt}})^2$ 或 Zhou 6D 表征可根治该拓扑不连续平均崩溃。
+    - id: C
+      text: |-
+        双重覆盖只发生在零度单位姿态 $I$ 处，只要数据采集时避开初始零位姿态，或对所有样本强制要求标量实部 $w$ 严格等于 $0$，就能获得全局唯一的连续 4D 映射。
+      is_correct: false
+      misconception: |-
+        $q$ 与 $-q$ 等价性对每一个 $R \in SO(3)$ 都成立；强制 $w \ge 0$ 仅是半球约定，在赤道 $w=0$ 处仍然存在对径点符号跳变接缝，无法获得全局连续映射。
+    - id: D
+      text: |-
+        问题出在 MSE 对异常样本过于敏感，只要将 MSE 替换为 L1 损失（MAE）并在数据预处理中把四元数转换回欧拉角，就能保证全局连续无奇异点。
+      is_correct: false
+      misconception: |-
+        换用 L1 仍无法区分 $q$ 与 $-q$ 是同一旋转，且退回 3D 欧拉角反而会重新引入万向锁与 $\pm\pi$ 周期卷绕不连续性。
+  explanation: |-
+    **为什么 $d \le 4$ 的旋转表征总会“断缝”？**
+    - **双重覆盖（Double Cover）**：三维球面 $S^3$ 到旋转群 $SO(3)$ 是 2-to-1 的映射，即任意单位四元数 $q$ 与其对径点 $-q$ 对应完全相同的物理旋转。
+    - **虚假惩罚与均值坍塌**：假设同一观测附近演示数据因解算器半球切换一半标注为 $q$、一半标注为 $-q$。朴素 MSE 会把同一种旋转当作距离最大的反例（$\|q - (-q)\|_2^2 = 4$），其理论最优回归值是两者的均值 $0$——既不满足单位模长，也会在归一化后指向完全随机的姿态！
+    - **工程常用修正**：
+      1. 保留四元数输出时，改用反号不变损失（如 $\mathcal{L} = 1 - (q_{\text{pred}}^\top q_{\text{gt}})^2$ 或 $\min(\|q_{\text{pred}} - q_{\text{gt}}\|_2, \|q_{\text{pred}} + q_{\text{gt}}\|_2)$），并在数据集中做相邻帧半球对齐（若 $q_{t-1}^\top q_t < 0$ 则取反 $q_t$）；
+      2. **更彻底的方案（ACT / Diffusion Policy / VLA 主流）**：采用 **Zhou 6D** 连续旋转表征，直接在 $SO(3)$ 旋转矩阵上计算损失（Zhou et al. CVPR 2019 证明 $\mathbb{R}^d$ 中不存在 $d \le 4$ 的 $SO(3)$ 全局连续表征，最少需要 5 维，6 维在计算与正交化上最简洁）。
+  references:
+    - "Zhou et al., On the Continuity of Rotation Representations in Neural Networks (CVPR 2019)"
+    - "Chi et al., Diffusion Policy: Visuomotor Policy Learning via Action Diffusion (RSS 2023)"
+  tags:
+    - Quaternion Double Cover
+    - SO(3)
+    - 6D Rotation
+    - Loss Design
+
+- id: emb_q07
+  domain_id: embodied_ai
+  primary_node_id: emb_fk_ik_jacobian
+  secondary_node_ids:
+    - emb_frames_se3
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在控制一台 7 自由度机械臂（如 Franka Panda）去抓取桌面上的水杯时，我们经常同时用到关节空间（Joint Space）和末端笛卡尔空间（End-Effector / Task Space）。关于正运动学（FK）与逆运动学（IK）的作用方向及解的唯一性，哪项说法最准确？
+  options:
+    - id: A
+      text: |-
+        FK 负责根据期望末端位姿反推各关节角度，因为机器人控制器通常只接受三维笛卡尔坐标；IK 则负责根据电机编码器读数计算夹爪当前位置。
+      is_correct: false
+      misconception: |-
+        恰恰把 FK 和 IK 的方向说反了：编码器读数到夹爪位姿是正运动学（FK），目标末端位姿到关节角才是逆运动学（IK）。
+    - id: B
+      text: |-
+        因为 7 自由度机械臂有 7 个电机，而三维空间刚体位姿有 6 个自由度，所以只要末端在工作空间内，IK 总是存在唯一确定的闭式解析解。
+      is_correct: false
+      misconception: |-
+        7 > 6 意味着冗余机械臂（Redundant Manipulator），给定末端位姿通常存在无穷多组关节解（构成零空间自运动），而非唯一解。
+    - id: C
+      text: |-
+        FK 计算需要依赖非常复杂的数值迭代求解，经常无解或陷入局部最优；而 IK 只需要把连杆变换矩阵按顺序连乘即可直接得到结果。
+      is_correct: false
+      misconception: |-
+        把计算复杂度颠倒了：FK 只需连乘 $T_1(q_1)\cdots T_n(q_n)$，总是高效且唯一确定；IK 需要解非线性三角方程组，可能无解、多解或数值不收敛。
+    - id: D
+      text: |-
+        FK 由关节角唯一求末端位姿；IK 由目标位姿反求关节角，7 轴冗余臂常有无穷多组解。
+      is_correct: true
+      rationale: |-
+        FK 是单值良态映射 $q \mapsto T(q)$；而 7-DoF 机械臂面向 6-DoF 末端位姿多出 1 个冗余自由度，可利用零空间调整肘部姿态而不移动夹爪。
+  explanation: |-
+    **FK vs IK 的直觉图景**：
+    - **正运动学（Forward Kinematics, FK）**：输入各关节角 $q \in \mathbb{R}^n$，沿运动链逐段连乘齐次矩阵 ${}^{\text{base}}T_{\text{ee}}(q) = {}^{\text{base}}T_1(q_1)\cdots {}^{n-1}T_n(q_n)\,{}^{n}T_{\text{ee}}$。特点：**永远有唯一解，计算极快**。
+    - **逆运动学（Inverse Kinematics, IK）**：输入期望末端位姿 $T^* \in SE(3)$，反求满足 $T(q) = T^*$ 的关节角 $q$。特点：
+      - 若目标超出臂展，**无解**；
+      - 对于 6 轴臂，通常有**多组有限解**（例如“肘朝上/肘朝下”“手腕翻转”）；
+      - 对于 7 轴冗余臂（$n=7 > m=6$），通常存在**一维连续流形的无穷多组解**，这多出来的 1 个自由度正好用来“保持夹爪不动的同时抬高肘部以避开障碍物或远离关节限位”。
+  references:
+    - "Lynch & Park, Modern Robotics, Ch. 4 (Forward Kinematics) & Ch. 6 (Inverse Kinematics)"
+  tags:
+    - FK/IK
+    - Redundancy
+    - Joint Space
+
+- id: emb_q08
+  domain_id: embodied_ai
+  primary_node_id: emb_fk_ik_jacobian
+  secondary_node_ids:
+    - mc_matrix_calc
+    - mc_linalg_svd
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    机械臂在接近完全伸直的奇异构型（Singularity）时，若仍使用未经阻尼修正的逆雅可比速度控制律 $\dot{q} = J^\dagger(q)\,\dot{x}_{\text{des}}$ 让末端以恒定小速度继续向前移动，真机最常出现什么现象，其数学根源是什么？
+  options:
+    - id: A
+      text: |-
+        关节速度急剧飙升甚至过流急停，因为奇异点处 $J(q)$ 降秩、$\sigma_{\min}(J)\to 0$，伪逆放大因子 $1/\sigma_{\min}$ 趋于无穷大。
+      is_correct: true
+      rationale: |-
+        $J = U \Sigma V^\top$ 时 $J^\dagger = V \Sigma^\dagger U^\top$；若目标速度在 $\sigma_{\min} \to 0$ 的奇异方向有分量，求解出的 $\dot{q}$ 必然爆炸，而阻尼最小二乘（DLS）可将放大因子平滑限制在 $\frac{\sigma}{\sigma^2+\lambda^2}$。
+    - id: B
+      text: |-
+        末端执行器会出现无限加速度但所有关节电机几乎静止不动，因为奇异构型会使正运动学齐次矩阵连乘的结果退化为单位矩阵并锁定编码器输出。
+      is_correct: false
+      misconception: |-
+        正运动学 $T(q)$ 在奇异点处完全平滑合法且并非单位阵；真正退化的是微分映射矩阵 $J(q)$ 的行秩，导致求解 $\dot{q}$ 时发散而非静止。
+    - id: C
+      text: |-
+        关节力矩会瞬间归零并进入自由落体状态，因为奇异点下 $\det(J^\top J) = 0$ 使重力补偿项 $\tau_g(q)$ 无法计算。
+      is_correct: false
+      misconception: |-
+        重力补偿力矩 $\tau_g(q)$ 与雅可比伪逆无关；静力关系 $\tau = J^\top F$ 在奇异点处反而是“部分外力可完全由连杆结构承担而不需电机力矩”。
+    - id: D
+      text: |-
+        雅可比矩阵 $J(q)$ 的维度会从 $6 \times n$ 缩减为 $5 \times n$，只要把速度指令改成纯旋转角速度即可完全避免矩阵求逆报错。
+      is_correct: false
+      misconception: |-
+        矩阵尺寸由空间维度和关节数决定，不会动态改变；奇异构型也包括腕部奇异（两个旋转轴重合），纯旋转角速度同样会触发速度飙升。
+  explanation: |-
+    **从 SVD 看奇异构型与阻尼最小二乘（DLS）**：
+    - 几何雅可比将关节速度映射为末端旋量（Twist）：$\dot{x} = J(q)\,\dot{q}$。对 $J$ 做奇异值分解 $J = \sum_i \sigma_i u_i v_i^\top$，则 Moore-Penrose 伪逆为：
+      $$J^\dagger = \sum_{\sigma_i > 0} \frac{1}{\sigma_i} v_i u_i^\top$$
+    - 当机械臂接近伸直（肘部奇异）或两腕轴共线（腕部奇异）时，某方向丧失瞬时运动能力，对应奇异值 $\sigma_{\min} \to 0$。此时即使期望末端速度 $\|\dot{x}_{\text{des}}\|$ 很小，只要它在 $u_{\min}$ 方向存在微小投影，关节速度就会被 $1/\sigma_{\min}$ 剧烈放大，引发电机剧烈甩动与过流保护。
+    - **DLS（Levenberg-Marquardt）救场**：改解 $\min_{\dot{q}} \|J\dot{q} - \dot{x}\|_2^2 + \lambda^2 \|\dot{q}\|_2^2$，得 $J_{\text{DLS}} = J^\top(JJ^\top + \lambda^2 I)^{-1}$。奇异方向增益变为 $\frac{\sigma_i}{\sigma_i^2 + \lambda^2}$，在 $\sigma_i \to 0$ 时平滑归零而非爆炸。
+  references:
+    - "Nakamura & Hanafusa, Inverse Kinematic Solutions with Singularity Robustness for Robot Manipulator Control (ASME JDSMC 1986)"
+    - "Buss, Introduction to Inverse Kinematics with Jacobian Transpose, Pseudoinverse and Damped Least Squares Methods (2004)"
+  tags:
+    - Manipulator Jacobian
+    - Singularity
+    - DLS
+
+- id: emb_q09
+  domain_id: embodied_ai
+  primary_node_id: emb_fk_ik_jacobian
+  secondary_node_ids:
+    - emb_frames_se3
+    - emb_rotations_quat_6d
+    - mc_matrix_calc
+  type: code_debug
+  difficulty: 4
+  code_language: python
+  stem: |-
+    某研究员实现了一个基于阻尼最小二乘（DLS）的迭代逆运动学求解器。当目标姿态与当前末端姿态都靠近世界系单位姿态（$R_{\text{cur}} \approx I$）时，位置与姿态误差都能在十几次迭代内顺利收敛；但一旦末端朝向大幅翻转（例如绕世界 $X$ 或 $Y$ 轴转动超过 $90^\circ$），位置误差仍能下降，而姿态误差却持续震荡甚至反向增大。请找出代码中的关键坐标系错配：
+  code_snippet: |-
+    import numpy as np
+
+    def dls_ik_step(
+        q: np.ndarray,
+        p_target: np.ndarray,
+        R_target: np.ndarray,
+        fk_and_spatial_jacobian,
+        so3_log,
+        lam: float = 0.05,
+        step_size: float = 0.5,
+    ) -> np.ndarray:
+        # J_world: (6, n_dof), maps qdot to [v_world, w_world]
+        p_cur, R_cur, J_world = fk_and_spatial_jacobian(q)
+
+        pos_err = p_target - p_cur
+        rot_err = so3_log(R_cur.T @ R_target)
+        err = np.concatenate([pos_err, rot_err], axis=0)
+
+        JJt = J_world @ J_world.T
+        damp = (lam ** 2) * np.eye(6, dtype=J_world.dtype)
+        dq = J_world.T @ np.linalg.solve(JJt + damp, err)
+        return q + step_size * dq
+  options:
+    - id: A
+      text: |-
+        第 19 行到第 21 行误用了右伪逆形式 `J.T @ inv(J @ J.T + lam^2 I)`，对冗余机械臂必须改成 `inv(J.T @ J + lam^2 I) @ J.T` 才能保证姿态收敛。
+      is_correct: false
+      misconception: |-
+        由 Woodbury 矩阵恒等式，$(J^\top J + \lambda^2 I)^{-1}J^\top \equiv J^\top(JJ^\top + \lambda^2 I)^{-1}$ 对任意矩阵 $J$ 严格恒等；右侧只需对 $6 \times 6$ 矩阵求逆，计算更高效。
+    - id: B
+      text: |-
+        第 15 行的位置误差应改写到当前末端坐标系 `R_cur.T @ (p_target - p_cur)`，否则旋转较大时位置误差与 `J_world` 的线性行不再对齐。
+      is_correct: false
+      misconception: |-
+        `J_world` 的前三行给出的是末端线速度在世界系下的表达 $\dot{p}_w$，因此 `p_target - p_cur`（世界系位置误差）恰与其对齐；改成末端系反而会导致位置也出错。
+    - id: C
+      text: |-
+        第 16 行求得的是末端（Body）系旋转误差，与世界系 `J_world` 不匹配；应改为 `so3_log(R_target @ R_cur.T)`。
+      is_correct: true
+      rationale: |-
+        $R_{\text{target}} = R_{\text{cur}}\exp([\theta_b]_\times) = \exp([\theta_w]_\times)R_{\text{cur}}$，两者相差伴随旋转 $\theta_w = R_{\text{cur}}\theta_b$，直接将 $\theta_b$ 送入世界系 `J_world` 会使旋转更新方向偏转 $R_{\text{cur}}^\top$。
+    - id: D
+      text: |-
+        第 20 行的阻尼系数必须写成 `lam * np.eye(6)` 而非 `(lam ** 2) * np.eye(6)`，否则二次方会让姿态角速度分量在奇异点外彻底失去收敛能力。
+      is_correct: false
+      misconception: |-
+        DLS 目标为 $\|J\Delta q - e\|_2^2 + \lambda^2\|\Delta q\|_2^2$，正规方程中的阻尼项标准形式就是 $\lambda^2 I$（当 $\lambda=0.05$ 时 $\lambda^2=0.0025$ 反而比 $\lambda$ 更小、更不保守）。
+  explanation: |-
+    **雅可比参考系与 $SO(3)$ 误差的左右扰动一致性**：
+    - 设目标旋转与当前旋转满足左乘（世界系/空间系）误差定义：
+      $$R_{\text{target}} = \exp([\theta_w]_\times)\,R_{\text{cur}} \implies \theta_w = \log\big(R_{\text{target}}\,R_{\text{cur}}^\top\big)$$
+    - 若写成右乘（末端系/体坐标系）误差定义：
+      $$R_{\text{target}} = R_{\text{cur}}\,\exp([\theta_b]_\times) \implies \theta_b = \log\big(R_{\text{cur}}^\top\,R_{\text{target}}\big)$$
+    - 利用伴随性质 $R_{\text{cur}} \exp([\theta_b]_\times) R_{\text{cur}}^\top = \exp([R_{\text{cur}}\theta_b]_\times)$，可知两者关系为 $\theta_w = R_{\text{cur}}\,\theta_b$。
+    - **为什么在 $R_{\text{cur}} \approx I$ 时完全隐身？** 此时 $R_{\text{cur}}\theta_b \approx \theta_b$，体坐标系误差与世界系误差几乎重合！一旦末端朝向转动超过 $90^\circ$（例如夹爪朝下翻转 $180^\circ$），$\theta_b$ 与 $\theta_w$ 的内积甚至可能为负，世界系雅可比 `J_world` 会带着姿态误差越走越远。
+    - 工程铁律：**世界系雅可比配左扰动误差 $\log(R_{\text{target}} R_{\text{cur}}^\top)$；体坐标系雅可比配右扰动误差 $\log(R_{\text{cur}}^\top R_{\text{target}})$**（若使用几何位置误差，线性行与角速度行也须在相应参考系保持一致）。
+  references:
+    - "Lynch & Park, Modern Robotics, Ch. 6.2 (Numerical Inverse Kinematics)"
+    - "Solà et al., A Micro Lie Theory for State Estimation in Robotics (2018)"
+  tags:
+    - DLS
+    - Manipulator Jacobian
+    - SO(3)
+    - Body vs Spatial Frame
+
+- id: emb_q10
+  domain_id: embodied_ai
+  primary_node_id: emb_action_observation_spaces
+  secondary_node_ids:
+    - emb_3d_spatial_perception
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在桌面精细操作（如 ALOHA、DROID、π0 等）中，标准策略观测通常同时包含“第三人称全局相机 + 腕部（Wrist）第一人称相机 + 关节本体状态 `qpos`”。初学者有时会问：既然全局相机已经能拍到整个桌面和机械臂，为什么还要额外加腕部相机和 `qpos`？下列解释最准确的是？
+  options:
+    - id: A
+      text: |-
+        腕部相机主要是为了在全局相机断电时作为热备份；`qpos` 则仅用于记录训练日志，在真实策略前向推理时通常会置零以增强泛化性。
+      is_correct: false
+      misconception: |-
+        腕部相机在正常运行时每步都与全局相机互补输入策略；`qpos` 是关键本体状态（提供精确关节构型与夹爪开合度），推理时置零会导致策略盲目操作。
+    - id: B
+      text: |-
+        全局相机看宏观布局，腕部相机消遮挡并提供近场视觉对准，`qpos` 提供精确无延迟的本体关节状态。
+      is_correct: true
+      rationale: |-
+        三者从宏观上下文、近场接触视觉与高频精确本体状态三个维度互补，显著降低遮挡与深度估计歧义。
+    - id: C
+      text: |-
+        全局相机无法分辨物体颜色，因此需要腕部相机提供 RGB 信息；而 `qpos` 用来替代夹爪上的相机内参矩阵以消除镜头畸变。
+      is_correct: false
+      misconception: |-
+        全局相机通常本身就是 RGB 相机，完全能分辨颜色；`qpos` 是机器人关节角度与夹爪宽度向量，与相机内参及畸变矫正无关。
+    - id: D
+      text: |-
+        腕部相机视角随机械臂不停晃动会严重破坏视觉特征，所以它仅用于离线数据清洗；真机部署时通常只输入全局相机即可获得最高精细插入成功率。
+      is_correct: false
+      misconception: |-
+        恰恰相反：腕部相机与末端刚体固连，提供以夹爪为中心的相对视觉伺服信号，在插孔、穿线、倒水等精细操作中对成功率贡献极大。
+  explanation: |-
+    **多模态具身观测的“黄金三角”分工**：
+    1. **第三人称全局相机（Third-person / Exterior Camera）**：视野宽广且位置固定，负责捕捉任务目标位置、桌面布局、障碍物分布以及双臂宏观协作关系。但它容易在夹爪靠近物体时被机械臂自身挡住，且远距离下像素分辨率有限。
+    2. **腕部相机（Wrist Camera）**：紧贴夹爪视角，接近物体时目标占画面比例越来越大，天然形成“手眼一体”的相对坐标系视觉伺服线索，能精准看清插槽缝隙、物体边缘与接触状态。
+    3. **本体状态（Proprioception / `qpos`）**：从电机编码器直接读取各关节角与夹爪开合度，没有视觉遮挡和像素量化误差，帮助策略在目标被挡住或处于奇异/限位边缘时做出合理动作。
+    - 大量真机消融实验（如 ALOHA / RoboMimic / Diffusion Policy）一致证明：去掉腕部相机后，毫米级精细操作成功率往往断崖式下跌。
+  references:
+    - "Zhao et al., Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware (RSS 2023)"
+    - "Mandlekar et al., What Matters in Learning from Offline Human Demonstrations for Robot Manipulation (CoRL 2021)"
+  tags:
+    - Wrist Camera
+    - qpos
+    - Observation Space
+
+- id: emb_q11
+  domain_id: embodied_ai
+  primary_node_id: emb_action_observation_spaces
+  secondary_node_ids:
+    - emb_fk_ik_jacobian
+    - emb_vla_finetune_grounding
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    在设计模仿学习或 VLA 策略的动作空间时，研究者经常在“相对末端位姿增量（Delta EEF Pose）”与“绝对关节角（Absolute Joint Position）”之间做权衡。关于这两类动作空间在跨本体迁移、长视界累积误差与控制执行层面的差异，哪项判断最准确？
+  options:
+    - id: A
+      text: |-
+        Absolute Joint Position 无需依赖具体机械臂连杆长度与关节数量，可以直接零样本迁移到不同自由度的机器人；而 Delta EEF 必须严格绑定特定厂商的电机编码器零点。
+      is_correct: false
+      misconception: |-
+        把两者的跨本体属性完全说反了：绝对关节角强绑定本体的自由度数、连杆构型和关节零点，而 Delta EEF 在统一笛卡尔坐标系下更易跨不同机械臂对齐语义动作。
+    - id: B
+      text: |-
+        Delta EEF 动作可以直接写入电机底层电流环，完全绕开 IK 求解与奇异构型风险；而 Absolute Joint Position 每步都需要调用数值 IK 解算器。
+      is_correct: false
+      misconception: |-
+        电机底层直接跟踪的是关节目标角（Joint Position）；执行 Delta EEF 反而必须在控制器端每步经过 IK 或雅可比速度映射，更容易受到奇异点影响。
+    - id: C
+      text: |-
+        Absolute Joint Position 与 Delta EEF 在开放式任务中的噪声分布完全等价，只要把预测频率从 10Hz 提高到 50Hz，两者对推理延迟和预测偏移的敏感度就不会有任何差异。
+      is_correct: false
+      misconception: |-
+        Delta 动作通过 $x_{t+1} = x_t + \Delta x_t$ 积分执行，若策略出现单向小偏置或丢帧，末端会持续漂移；绝对目标则天然锚定在参考位姿，对单步噪声和轻微丢帧表现不同。
+    - id: D
+      text: |-
+        Delta EEF 在局部相对运动上更易泛化且便于跨本体对齐，但依赖 IK 且小偏置容易累积漂移；Absolute Joint 无需 IK、能直接约束冗余臂构型与避障姿态，但不易跨本体直接共享。
+      is_correct: true
+      rationale: |-
+        Delta EEF 以当前末端为参考对齐任务语义（如“向下 2cm 夹取”），跨本体友好但存在积分漂移与 IK 奇异性；Abs Joint 则精确指定整条臂的构型且免 IK，但与具体机器人强耦合。
+  explanation: |-
+    **Delta EEF 与 Absolute Joint 的工程权衡表**：
+    - **相对末端位姿增量（Delta EEF Pose）**：
+      - *优势*：动作数值集中在零附近、方差小，天然与视觉伺服对齐（无论物体在桌面左还是右，“向目标移动一点”含义一致），且更容易在多本体预训练（如 Open X-Embodiment）中统一语义动作空间。
+      - *劣势*：运行时依赖底层 IK/雅可比映射（可能遇奇异点或跳臂），同时对持续小误差存在累积漂移（Drift），且无法直接规定 7 轴冗余臂的肘部避障构型。
+    - **绝对关节位置（Absolute Joint Position）**：
+      - *优势*：直接发送给底层关节 PD 伺服，**无需 IK**，不会出现肘部突然翻转的多解跳变，非常适合双手协同（如 ALOHA / ACT）、高刚度避障与精细轨迹复现。
+      - *劣势*：不同型号机械臂的关节数、连杆长度和正方向均不同，跨本体直接共享权重极难；若场景泛化不足，容易对特定桌面绝对位置产生过拟合。
+    - 实践中不少系统会在**跨本体预训练**阶段偏爱 Delta EEF，在**单本体高精度微调**（如双臂折叠/插拔）阶段采用 Absolute/Chunked Joint Position 或 Relative Joint Position。
+  references:
+    - "Open X-Embodiment Collaboration, Open X-Embodiment: Robotic Learning Datasets and RT-X Models (ICRA 2024)"
+    - "Chi et al., Diffusion Policy (RSS 2023) — Action Representation Ablations"
+  tags:
+    - Delta EEF
+    - Joint Position
+    - Action Space
+    - Cross-Embodiment
+
+- id: emb_q12
+  domain_id: embodied_ai
+  primary_node_id: emb_action_observation_spaces
+  secondary_node_ids:
+    - ml_training_debugging
+    - ml_init_activations
+  type: multi_choice
+  difficulty: 3
+  stem: |-
+    某团队在训练基于扩散模型（Diffusion Policy）或连续动作回归的桌面抓取策略时，发现损失函数下降缓慢且真机夹爪经常“完全不张开/不闭合”或末端姿态抖动剧烈。排查后发现问题出在动作与观测的**归一化、量纲与激活函数匹配**环节。以下哪些做法属于正确的工程实践？（多选）
+  options:
+    - id: A
+      text: |-
+        为了保证动作与状态在同一量纲下训练，应该将所有关节角度（rad）、夹爪宽度（0–0.08 m）和平移增量（±0.02 m）拼成一个向量后共用同一个全局标量均值和标准差做 Z-score 归一化。
+      is_correct: false
+      misconception: |-
+        不同维度物理量纲和数值跨度相差 1–2 个数量级；共用全局标量 std 会让大尺度关节主导损失，而夹爪宽度或细微平移增量被压缩到接近 0，直接学不动。
+    - id: B
+      text: |-
+        对动作向量应按维度独立（per-dimension）归一化（例如 Min-Max 映射到 $[-1, 1]$ 或分位点 `q01/q99` 裁剪归一化），以避免少数遥操作异常尖峰把正常动作幅度压缩到极窄区间。
+      is_correct: true
+      rationale: |-
+        分维独立归一化消除量纲差异；在真实遥操作数据中使用 1%/99% 分位数（如 OpenVLA / π0 做法）能有效抵抗偶发毛刺极值对缩放尺度的破坏。
+    - id: C
+      text: |-
+        对于连续旋转误差与位置增量拼接的动作，应在测试集上重新统计一套独立的均值和标准差用于反归一化（unnormalize），以减小验证损失与真实分布的偏差。
+      is_correct: false
+      misconception: |-
+        这是典型的数据泄漏且破坏训练-推理一致性：策略输出是在**训练集**归一化统计量定义的坐标系下学出来的，部署和评估必须复用保存的训练集统计量。
+    - id: D
+      text: |-
+        当网络末端使用 `tanh` 或扩散采样将预测动作裁剪在 $[-1, 1]$ 时，务必确保训练集目标动作严格落入该区间并留出边界余量（避免把极限开合夹爪卡在饱和区），同时保证反归一化参数随 checkpoint 持久化。
+      is_correct: true
+      rationale: |-
+        `tanh` 输出渐近于 $\pm 1$ 且两端梯度趋近 0；若目标超出 $[-1, 1]$ 会物理上永远无法到达，且缺少 checkpoint 绑定的统计量会导致部署时反归一化错配引发失控。
+    - id: E
+      text: |-
+        对于物理值域几乎恒定或极少变化的关节（标准差接近 $10^{-6}$），直接除以原始标准差放大到标准正态分布，能让网络最快学会保持这些关节静止不动。
+      is_correct: false
+      misconception: |-
+        除以极小 std 会把传感器微弱噪声放大 $10^6$ 倍，不仅让 MSE/去噪损失被噪声主导，还会在反归一化外推或数值微扰下引发剧烈抖动；应对近零方差维度加最小 `eps`/阈值保护或跳过缩放。
+  explanation: |-
+    **具身策略训练里最容易踩的“量纲与归一化”暗坑**：
+    - 机器人动作向量通常混合了完全不同量纲的量：大臂关节角（约 $\pm 3\text{ rad}$）、末端平移增量（约 $\pm 0.02\text{ m}$）、旋转增量（约 $\pm 0.1\text{ rad}$）和夹爪状态（二值 $0/1$ 或宽度 $0\sim 0.08\text{ m}$）。如果不做**逐维独立归一化**，损失函数几乎只会优化数值最大的维度，夹爪和小幅对准动作根本得不到有效梯度。
+    - **遥操作长尾与极值防护**：真机遥操作数据常带有偶然的追踪丢帧或急停毛刺。直接用 `min/max` 会被单个离群点撑爆量程；现代 VLA（如 OpenVLA、π0）普遍采用 **1%/99% 分位数归一化**（Quantile Normalization）配合 `clip`。
+    - **其他常见必查项**：
+      1. 必须将**训练集**的 `mean/std` 或 `q01/q99` 与模型权重绑定保存，评估与真机部署严禁重新拟合统计量；
+      2. 若动作头包含 `tanh` 或扩散裁剪（如 `[-1, 1]`），目标区间必须与值域匹配，防止极限位置梯度饱和；
+      3. 对几乎不动的冗余/锁定关节设置方差下限（如 `std = max(std, 1e-3)`），防止放大编码器噪声。
+  references:
+    - "Chi et al., Diffusion Policy (RSS 2023) — Normalization & Action Bounds"
+    - "Kim et al., OpenVLA: An Open-Source Vision-Language-Action Model (CoRL 2024)"
+  tags:
+    - Normalization
+    - Action Space
+    - Quantile Scaling
+    - tanh Saturation
+
+- id: emb_q13
+  domain_id: embodied_ai
+  primary_node_id: emb_pd_pid_servo
+  secondary_node_ids:
+    - emb_action_observation_spaces
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在机器人关节底层伺服控制中，最常用的位置 PD 控制律为 $\tau = K_p (q_{\text{des}} - q) + K_d (\dot{q}_{\text{des}} - \dot{q})$（假设已做重力补偿）。用物理直觉来理解两个增益参数 $K_p$ 与 $K_d$，下列说法最准确的是？
+  options:
+    - id: A
+      text: |-
+        $K_p$ 类似虚拟弹簧的刚度，误差越大拉回目标的力矩越大；$K_d$ 类似虚拟阻尼器，抑制过快运动与来回震荡。
+      is_correct: true
+      rationale: |-
+        类比二阶弹簧-阻尼系统 $m\ddot{e} + K_d\dot{e} + K_p e = 0$，$K_p$ 提供恢复力决定响应快慢和抗扰“硬度”，$K_d$ 消耗能量减少超调与震荡。
+    - id: B
+      text: |-
+        $K_p$ 负责消除过去累积的重力稳态偏差；$K_d$ 负责根据未来加速度前瞻性地把电机锁死在零位。
+      is_correct: false
+      misconception: |-
+        消除累积稳态误差是 PID 中积分项 $K_i \int e\,dt$ 的作用，而非比例项 $K_p$；$K_d$ 是阻尼项而不是锁死零位的前瞻项。
+    - id: C
+      text: |-
+        $K_p$ 和 $K_d$ 在物理上作用完全相同，只是分别用于控制机械臂的奇偶号关节，通常只需调节 $K_p$ 即可完全替代 $K_d$。
+      is_correct: false
+      misconception: |-
+        只留 $K_p$（纯 P 控制）等价于无阻尼弹簧，受扰动后会持续等幅震荡无法稳定；$K_p$ 与 $K_d$ 分别对应位置误差和速度误差，缺一不可。
+    - id: D
+      text: |-
+        $K_d$ 越大机械臂运动就越快、跟踪延迟越小；而 $K_p$ 主要用来降低编码器测速噪声引起的电机高频啸叫。
+      is_correct: false
+      misconception: |-
+        恰恰相反：过大 $K_d$ 会使系统“过阻尼”变得迟钝粘滞，并且微分项会直接放大编码器速度测量噪声导致高频发热与啸叫。
+  explanation: |-
+    **把每个关节想象成挂着“虚拟弹簧 + 减震器”**：
+    - 给定 $\tau = K_p(q_{\text{des}} - q) + K_d(\dot{q}_{\text{des}} - \dot{q})$（当 $\dot{q}_{\text{des}}=0$ 时，即 $\tau = K_p e - K_d \dot{q}$）：
+      - **比例项 $K_p$（虚拟弹簧刚度）**：把关节往目标角度 $q_{\text{des}}$ 拉回。$K_p$ 太小会“软塌”、跟踪误差大；$K_p$ 太大则“硬绷绷”，容易冲过头产生震荡。
+      - **微分项 $K_d$（虚拟阻尼/减震器）**：提供与运动速度相反的阻力，吸收多余动能，让关节平稳停在目标处不晃荡。$K_d$ 过小会欠阻尼来回晃，过大则会过阻尼发粘且放大测速噪声。
+    - 工程上常参考临界阻尼比 $\zeta = \frac{K_d}{2\sqrt{I K_p}} \approx 0.7 \sim 1.0$ 来粗略匹配刚度与阻尼（其中 $I$ 为关节等效转动惯量）。
+  references:
+    - "Lynch & Park, Modern Robotics, Ch. 11 (Robot Control)"
+  tags:
+    - PD Control
+    - Stiffness
+    - Damping
+
+- id: emb_q14
+  domain_id: embodied_ai
+  primary_node_id: emb_pd_pid_servo
+  secondary_node_ids:
+    - emb_sim2real_dr_rma
+  type: scenario_diagnosis
+  difficulty: 2
+  stem: |-
+    在真机调试一条刚从仿真迁移过来的 6 轴机械臂关节位置控制器时，下发一个干净的阶跃目标角度后，观察到以下现象：关节快速冲过目标角并围绕目标发生持续、振幅衰减极慢的低中频晃动（约 3–5 Hz），而电机本体没有明显的刺耳高频白噪声啸叫。同时，当用手轻轻推一下静止末端时，感觉机械臂“非常硬”，几乎瞬间弹回并再次来回抖好几下。最可能的诊断与优先调参方向是？
+  options:
+    - id: A
+      text: |-
+        属于典型的过阻尼响应，说明 $K_d$ 设得过高而 $K_p$ 过低；应该大幅下调 $K_d$ 并将 $K_p$ 翻倍以消除低频超调。
+      is_correct: false
+      misconception: |-
+        过阻尼表现为缓慢爬升靠近目标、**没有超调也不来回震荡**；题述现象是典型的欠阻尼震荡，调低 $K_d$ 和调高 $K_p$ 只会让震荡更剧烈甚至发散。
+    - id: B
+      text: |-
+        说明控制器存在严重的积分饱和（Integral Windup），直接将 $K_p$ 归零、保留 $K_d$ 并大幅增大积分项 $K_i$ 就能让阶跃响应立即平滑。
+      is_correct: false
+      misconception: |-
+        积分饱和常见于输出长期达限幅后的大幅缓慢超调恢复；把 $K_p$ 归零并增大 $K_i$ 只会失去瞬时恢复刚度并带来更大的相位滞后与震荡。
+    - id: C
+      text: |-
+        属于欠阻尼震荡（$K_p$ 偏大或 $K_d$ 偏小），应适当降低 $K_p$ 并逐步增大 $K_d$。
+      is_correct: true
+      rationale: |-
+        手推感觉“很硬”且阶跃快速过冲后持续晃动、无高频啸叫，精确对应刚度相对过高而阻尼不足（$\zeta = \frac{K_d}{2\sqrt{IK_p}}$ 偏小）。
+    - id: D
+      text: |-
+        一定是电机编码器线缆完全断开导致速度反馈恒为 $0$，此时只需在代码里关掉位置环并把伺服频率降低到 5 Hz 即可恢复稳定。
+      is_correct: false
+      misconception: |-
+        若编码器完全断开，位置环也无法工作并会立刻触发故障保护而非准确围绕目标震荡；降低伺服频率只会恶化相位裕度，使震荡更严重。
+  explanation: |-
+    **从时域现象快速定位 PD 参数病理**：
+    - 以二阶系统特征参数 $\omega_n = \sqrt{K_p / I}$、$\zeta = \frac{K_d}{2\sqrt{I K_p}}$ 对照现象：
+      1. **欠阻尼震荡（本题情形）**：冲得快、过冲大、手推很硬、来回晃动衰减慢，说明 $\zeta$ 过小（$K_p$ 相对过大 / $K_d$ 偏小）。调法：适当下调 $K_p$ 或增大 $K_d$，直到接近临界阻尼（几乎无过冲且收敛干脆）。
+      2. **高频啸叫/电机发烫**：往往是 $K_d$ 过高把编码器差分测速噪声直接放大（可加低通滤波或略降 $K_d$），或控制延迟导致相位裕度耗尽。
+      3. **软塌/稳态下垂**：往往是 $K_p$ 过小且重力补偿不足（可检查重力前馈或引入带限幅的小 $K_i$）。
+    - 特别提醒：真机中增大 $K_d$ 受限于测速滤波延迟与控制周期 $T_s$，并非可以无限调大；当 $K_d$ 受限仍晃动时，下调 $K_p$ 是更安全有效的手段。
+  references:
+    - "Lynch & Park, Modern Robotics, Ch. 11.2 (Linear Error Dynamics & Second-Order Response)"
+  tags:
+    - PD Control
+    - Stiffness
+    - Damping
+    - Oscillation
+
+- id: emb_q15
+  domain_id: embodied_ai
+  primary_node_id: emb_pd_pid_servo
+  secondary_node_ids:
+    - emb_sys12_async_control
+    - emb_action_observation_spaces
+  type: scenario_diagnosis
+  difficulty: 3
+  stem: |-
+    某团队部署了一个 10 Hz 的高层视觉策略，输出目标关节角直接下发给运行在 500 Hz 的底层硬刚度 PD 伺服环（每个策略周期内持续保持上一帧目标不变，即零阶保持 Zero-Order Hold）。真机运行时发现：虽然策略轨迹在宏观上完全正确，但机械臂每隔 0.1 秒都会“顿挫/抖动”一下，伴随明显的高频机械敲击声与较大的电流尖峰。在不重新训练高层策略的前提下，最根本的诊断与修复方案是？
+  options:
+    - id: A
+      text: |-
+        这是视觉编码器的颜色漂移所致，只要把高层策略输入图像分辨率减半以降低推理波动，底层 500 Hz 伺服的 10 Hz 周期性顿挫就会自然消失。
+      is_correct: false
+      misconception: |-
+        周期精准锁定在 0.1 秒（对应 10 Hz 策略输出间隔）且伴随电流尖峰，根源是控制指令在 500 Hz 伺服上的阶跃跳变，与图像颜色无关。
+    - id: B
+      text: |-
+        10 Hz 目标直接阶跃送入 500 Hz 高刚度环引发周期性力矩冲击；应在高低频间做连续插值并前馈平滑 $\dot{q}_{\text{des}}$。
+      is_correct: true
+      rationale: |-
+        把每 100 ms 一次的大台阶拆解为 50 个 2 ms 的连续微步并配齐 $\dot{q}_{\text{des}}$，直接消除了 PD 比例项的阶跃脉冲冲击，同时避免单纯把机器人调软导致跟踪滞后。
+    - id: C
+      text: |-
+        问题出在底层伺服频率太高，把底层 PD 控制环频率从 500 Hz 降到与高层相同的 10 Hz 就能彻底消除阶跃突变带来的机械冲击。
+      is_correct: false
+      misconception: |-
+        10 Hz 的 PD 控制环对真实机械臂动力学而言严重低于稳定带宽（Nyquist/相位延迟过大），不仅不能消除冲击，反而会导致失稳剧烈震荡或无法承重。
+    - id: D
+      text: |-
+        应该在每个 500 Hz 伺服周期直接将高层策略输出的绝对目标角叠加随机高斯白噪声，用噪声抖动来掩盖 10 Hz 周期性的电机敲击声。
+      is_correct: false
+      misconception: |-
+        向高刚度位置环注入高频白噪声会直接触发更大的电流尖峰、发热与机械磨损，完全背离平滑轨迹目标。
+  explanation: |-
+    **低频策略 → 高频伺服的“阶梯冲击”机理**：
+    - 当 10 Hz 策略在 $t_k$ 时刻突然给出新目标 $q_{\text{des}}^{(k)}$（比如离当前位置差 $0.05\text{ rad}$），而 500 Hz 底层环若采用零阶保持（ZOH）立即切换，位置误差 $e$ 在 2 ms 内发生阶跃跳变，比例项瞬间输出巨大脉冲力矩 $\Delta\tau = K_p \Delta q$（若 $K_p=400$，瞬间冲击力矩可达 $20\text{ N}\cdot\text{m}$！），紧接着又在剩下的 98 ms 静止等待下一次敲击。
+    - **标准工程解耦层（Trajectory Interpolation / Filtering）**：
+      1. **线性/样条插值**：在 0.1 s 的策略周期内按 2 ms 步长平滑插值 $q_{\text{ref}}(t)$；更优的做法是使用最小加加速度（Quintic/Cubic）插值或二阶临界阻尼滤波器（Critically Damped Filter）保证速度与加速度连续；
+      2. **速度前馈匹配**：同步提供平滑后的 $\dot{q}_{\text{des}}$，避免 PD 中的微分项 $-K_d\dot{q}$ 反过来拖慢插值轨迹。
+    - 注意插值缓冲会引入约半个至一个策略周期的相位延迟，需结合控制带宽与 Action Chunking 预瞻步长联合权衡。
+  references:
+    - "Zhao et al., Learning Fine-Grained Bimanual Manipulation (RSS 2023) — Action Chunking & Smooth Execution"
+    - "Siciliano et al., Robotics: Modelling, Planning and Control, Ch. 4 (Trajectory Planning)"
+  tags:
+    - Servo Frequency
+    - PD Control
+    - Interpolation
+    - Zero-Order Hold
+
+- id: emb_q16
+  domain_id: embodied_ai
+  primary_node_id: emb_impedance_contact
+  secondary_node_ids:
+    - emb_pd_pid_servo
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在执行“把圆柱插销插入仅大 0.5 mm 的刚性金属孔”（Peg-in-Hole）或“用海绵擦拭桌面”等富接触（Contact-Rich）任务时，如果直接沿用自由空间抓放时常用的超高刚度位置控制，往往会出现什么典型现象，为什么需要引入柔顺/阻抗控制？
+  options:
+    - id: A
+      text: |-
+        高刚度位置控制只会让插销速度稍微变慢但永远不会损坏硬件，而柔顺控制通过彻底关闭位置反馈来让机械臂像断电一样自由下垂。
+      is_correct: false
+      misconception: |-
+        高刚度面对刚性环境极易引发巨大接触力顶死甚至撞坏力传感器/减速器；柔顺控制并非关闭反馈，而是主动把机器人塑造成可控刚度与阻尼的“软弹簧”。
+    - id: B
+      text: |-
+        因为高刚度位置控制无法在空气中跟踪直线轨迹，所以只能在自由空间里使用阻抗控制，而一旦碰到金属孔就必须切换为无限刚度位置模式。
+      is_correct: false
+      misconception: |-
+        恰恰相反：自由空间追求轨迹精度反而常用较高刚度；富接触阶段才需要主动降低接触方向的刚度以吸收位姿误差并限制接触力。
+    - id: C
+      text: |-
+        高刚度位置控制出现卡死是因为视觉相机帧率低于 120 fps，只要把相机换成更高帧率，完全不需要考虑力学柔顺性也能强行垂直压入。
+      is_correct: false
+      misconception: |-
+        标定残差、连杆变形与编码器微小误差常达 1 mm 以上，即使相机帧率无限高，刚性接触下极小位置误差仍会转化为 $F = K_p \Delta x$ 的巨大破坏力。
+    - id: D
+      text: |-
+        微小位姿误差会被高刚度放大为巨大接触力 $F=K\Delta x$ 导致卡死；柔顺控制允许受力让步并安全导向入孔。
+      is_correct: true
+      rationale: |-
+        刚性环境中微米/毫米级偏差会造成牛顿到上千牛的力冲击；降低接触方向刚度（或各向异性阻抗）既保护硬件，又利用孔口倒角几何引导插销滑入。
+  explanation: |-
+    **为什么富接触任务怕“太硬”？**
+    - 自由空间里没有反作用力，位置控制刚度越高、跟踪越准。但在插孔、装配、擦玻璃这类**富接触任务**中，环境本身极其刚硬。
+    - 假设视觉定位或手眼标定仅有 $\Delta x = 1\text{ mm}$ 误差，而位置环等效笛卡尔刚度高达 $K = 5000\text{ N/m}$：一旦插销碰到孔壁边缘，产生的挤压反力就是 $F = K \Delta x = 5\text{ N}$，稍微再多压几毫米就迅速飙升到数十至上百牛，轻则卡死（Jamming/Wedging）、触发过流急停，重则崩坏夹爪或力矩传感器。
+    - **柔顺/阻抗控制的直觉**：让机器人表现得像一只带着可控弹性手腕的“人手”——沿自由推进方向保持适当刚度，而在侧向受阻方向允许顺着反力微微退让，借由孔口倒角顺滑导向入孔。
+  references:
+    - "Hogan, Impedance Control: An Approach to Manipulation (ASME JDSMC 1985)"
+    - "Whitney, Quasi-Static Assembly of Compliantly Supported Rigid Parts (ASME JDSMC 1982)"
+  tags:
+    - Contact-Rich
+    - Compliance
+    - Peg-in-Hole
+    - Impedance Control
+
+- id: emb_q17
+  domain_id: embodied_ai
+  primary_node_id: emb_impedance_contact
+  secondary_node_ids:
+    - emb_pd_pid_servo
+    - emb_fk_ik_jacobian
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    在机器人柔顺交互控制文献中，经常成对出现阻抗控制（Impedance Control）与导纳控制（Admittance Control）。关于两者的因果输入输出方向以及它们对机器人硬件（高反驱力矩臂 vs 高减速比工业位置臂）的适配性，哪项描述最准确？
+  options:
+    - id: A
+      text: |-
+        阻抗控制“测运动→出力矩”（适合透明力矩臂）；导纳控制“测外力→出位置”（适合配力传感的高减速比位置臂）。
+      is_correct: true
+      rationale: |-
+        阻抗 $Z = F/V$ 接受位移/速度变化输出力（力控型机器）；导纳 $Y = V/F$ 接受外部力信号积分出参考运动（位置控型机器）。
+    - id: B
+      text: |-
+        阻抗控制必须安装腕部六维力传感器并输出纯关节位置指令；导纳控制无需任何力传感，直接通过增大减速箱摩擦来实现力矩透明性。
+      is_correct: false
+      misconception: |-
+        把两者因果和硬件条件完全弄反了：无力传感且具备透明传动/关节力矩控制时用阻抗控制最直接；有腕部六维力传感器且底层只认位置指令时才典型地采用导纳控制。
+    - id: C
+      text: |-
+        阻抗控制适合接触极其僵硬的金属桌面并追求无限低刚度，导纳控制则在自由空间完全无法运行且不需要求解目标虚拟质量-阻尼-刚度方程。
+      is_correct: false
+      misconception: |-
+        两者在理想连续动力学下都实现相同的目标 $M\ddot{e} + D\dot{e} + Ke = F_{\text{ext}}$；且在高刚性环境中，反而是导纳控制更容易因为传感器噪声/采样延迟而失稳震荡。
+    - id: D
+      text: |-
+        在现代机械臂控制中，导纳控制与阻抗控制在离散数字实现上没有任何稳定性差异，工业机器人即使不装力传感器也不做电流估计，也能直接用位置接口实现零阻抗漂浮模式。
+      is_correct: false
+      misconception: |-
+        没有外力感知（腕部 F/T 或关节力矩/精确电流模型）的位置控高减速比臂无法获知外部推力，因而根本无法响应交互实现零阻抗漂浮；且离散稳定性恰好相反（阻抗怕高虚拟刚度，导纳怕低虚拟质量/极硬环境）。
+  explanation: |-
+    **一张图分清阻抗（Impedance）与导纳（Admittance）**：
+    - 两者都想让末端呈现目标二阶动力学：$M_d(\ddot{x} - \ddot{x}_d) + D_d(\dot{x} - \dot{x}_d) + K_d(x - x_d) = F_{\text{ext}}$。区别在于**谁是输入、谁是输出**：
+      - **阻抗控制（Impedance Control）**：**Motion In → Force Out**。控制器读取位姿/速度偏差，通过 $\tau = J^\top\big(K_d(x_d - x) + D_d(\dot{x}_d - \dot{x})\big) + g(q)$ 输出关节力矩。适合**力矩可控、低摩擦易反驱**的臂（如 Franka Panda、宇树/四足电机）。不装腕部 F/T 也能跑，擅长与极硬环境柔和接触，但在追求“超硬”追踪时受离散化与惯量限制。
+      - **导纳控制（Admittance Control）**：**Force In → Motion Out**。通过腕部六维力传感器读取 $F_{\text{ext}}$，在软件里解算虚拟弹簧-阻尼方程得到修正后的参考轨迹 $x_{\text{ref}}$，交给内部高增益**位置控制器**执行。适合**高减速比、只能发位置/速度指令**的工业臂（如 UR、FANUC），擅长模拟“很硬”或大摩擦负载，但在**刚性接触 + 低虚拟质量 + 力传感延迟**下容易震荡失稳。
+  references:
+    - "Hogan, Impedance Control: An Approach to Manipulation (1985)"
+    - "Keemink et al., Admittance Control for Physical Human-Robot Interaction (IJRR 2018)"
+  tags:
+    - Impedance Control
+    - Admittance
+    - Force Control
+
+- id: emb_q18
+  domain_id: embodied_ai
+  primary_node_id: emb_impedance_contact
+  secondary_node_ids:
+    - emb_pd_pid_servo
+    - emb_sim2real_dr_rma
+  type: scenario_diagnosis
+  difficulty: 4
+  stem: |-
+    某团队在力矩可控机械臂上部署了一套离散时间阻抗控制器，用于压紧硬质铝合金平板。在自由空间中，末端刚度设定 $K_d = 1200\text{ N/m}$、阻尼 $D_d = 80\text{ N}\cdot\text{s/m}$ 时运行丝滑稳定。但当末端竖直下压接触到铝合金表面（环境刚度 $K_e \gg K_d$）后，末端立刻出现高频“弹跳—敲击—再弹跳”的持续极限环震荡（Limit-Cycle Chatter），且增大虚拟刚度 $K_d$ 或加大控制周期/传感延迟会让敲击愈发剧烈，而改压软海绵时则完全稳定。从离散无源性（Passivity）与采样保持视角，最准确的根因诊断是？
+  options:
+    - id: A
+      text: |-
+        这是典型的重力补偿欠拟合引起的低频下垂，只要在刚性接触阶段将阻抗控制切换到高增益纯位置 PID 并把采样频率从 1 kHz 降低到 100 Hz 就能彻底根除弹跳。
+      is_correct: false
+      misconception: |-
+        重力补偿偏差只会导致静力稳态偏置，不会专在硬质金属面激发随延迟恶化的极限环弹跳；降低采样频率反而会让离散零阶保持注入更多虚假能量。
+    - id: B
+      text: |-
+        因为软海绵具有负阻尼特性而铝合金具有正能量源，所以在硬表面接触时必须把软件阻尼 $D_d$ 设为负数，才能抵消环境能量并恢复系统稳定。
+      is_correct: false
+      misconception: |-
+        海绵是强耗散正阻尼介质；把机器人软件阻尼 $D_d$ 设为负数会主动向系统泵入能量，瞬间引发剧烈发散失稳。
+    - id: C
+      text: |-
+        离散采样与延迟使虚拟墙违反无源条件并注入净能量，形成极限环；需提频降延迟、加有效阻尼或引入能量罐与瞬态降刚度。
+      is_correct: true
+      rationale: |-
+        Colgate & Schenkel 经典无源性判据揭示：离散零阶保持与测速滤波延迟等效于给系统引入负阻尼 $-\frac{K T_s}{2}$，当有效耗散不足以抵消离散能量泄漏且遭遇高刚度环境反复通断接触时，即爆发持续极限环弹跳。
+    - id: D
+      text: |-
+        问题一定来源于末端雅可比矩阵在垂直下压平板时处于数学奇异点，只要给力控输出乘以一个随机衰减因子即可在保留 $K_d = 1200$ 和 10 ms 延迟的前提下严格恢复无源性。
+      is_correct: false
+      misconception: |-
+        若纯粹是奇异构型，在接触软海绵时也会出现完全相同的异常；乘随机衰减因子无法修复离散采样延迟导致的相位滞后与能量泄漏，甚至会加剧抖动。
+  explanation: |-
+    **Colgate 虚拟墙无源性定理与刚性接触极限环**：
+    - 连续时间下，任意正刚度、正阻尼（$K_d > 0, D_d > 0$）的理想阻抗控制器都是**无源的（Passive）**——无论接触多硬的金属面（环境也是无源的），互联系统理论上绝不会自激震荡。
+    - **为什么一到离散数字控制器上就“弹跳敲击”？**
+      因为实际控制器包含**零阶保持（ZOH）采样周期 $T_s$、通信/滤波延迟以及差分测速滞后**：
+      - 当末端高速压入硬表面时，力传感器/位置采样滞后使回弹阶段控制器仍输出“偏大”的推力；
+      - 整个“下压—反弹”循环中，机器人对环境做的净功为正（**非无源能量泄漏**）！
+    - Colgate & Schenkel (1994) 给出著名的离散无源性稳定边界（一阶近似）：
+      $$b_{\text{phys}} + D_d > \frac{K_{\text{eff}}\,T_s}{2} + |B_d|$$
+      其中物理阻尼 $b_{\text{phys}}$ 才能无延迟耗散能量，而数字阻尼 $D_d$ 本身在低频/延迟过大时也存在上限（Z-width 限制）。
+    - **工程治理组合拳**：
+      1. 尽可能压低底层力矩环延迟与提高伺服频率（如 1 kHz+）；
+      2. 对刚性接触采用**接触检测 + 动态降刚度/软着陆**，避免高速硬碰撞直接进入满刚度；
+      3. 引入 **Energy Tank / Passivity Observer-Controller** 在线监测累计交互能量，一旦净能量为负趋势立即动态限幅或注入附加阻尼，严格保证不发散。
+  references:
+    - "Colgate & Schenkel, Passivity of a Class of Sampled-Data Systems: Application to Haptic Interfaces (JRS 1997)"
+    - "Ferraguti et al., A Tank-Based Approach to Impedance Control with Variable Stiffness (ICRA 2013)"
+  tags:
+    - Passivity
+    - Contact-Rich
+    - Limit Cycle
+    - Impedance Control
+
+- id: emb_q19
+  domain_id: embodied_ai
+  primary_node_id: emb_locomotion_mpc_wbc
+  secondary_node_ids:
+    - rl_trpo_ppo
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在四足与人形机器人步态控制（Locomotion）中，现代工程界通常将经典的模型预测控制（MPC）与强化学习（RL）策略进行对比甚至融合。面向初学者，下列对两者核心特点与互补性的概括哪项最准确？
+  options:
+    - id: A
+      text: |-
+        MPC 不需要任何动力学模型，靠真机盲目试错学习步态；而 RL 必须在每次控制周期内实时求解带精确摩擦锥约束的二次规划（QP）。
+      is_correct: false
+      misconception: |-
+        恰好把两者机制说反了：MPC 依赖显式物理模型并在线滚动优化求解约束问题；RL 通过仿真试错把策略编译成神经网络，部署时只需轻量前向推理。
+    - id: B
+      text: |-
+        MPC 用模型在线优化且易加硬约束，但受算力与失配限制；RL 离线训练推理极快、抗扰强，但缺硬约束保证。
+      is_correct: true
+      rationale: |-
+        这正是经典模型控制与数据驱动 RL 在足式控制中最核心的权衡，也是近年“RL+MPC/WBC 混合架构”流行的根本原因。
+    - id: C
+      text: |-
+        RL 策略一旦训练完成就无需在底层保留关节 PD 控制环，可直接输出电压波形驱动三相电机；而 MPC 只能控制轮式机器人，无法用于足式接触切换。
+      is_correct: false
+      misconception: |-
+        主流足式 RL 策略输出仍是低频（如 50 Hz）关节目标角，底层依旧依赖高频（500–1000 Hz）PD 环执行；MPC 恰恰广泛用于 MIT Cheetah、ANYmal 等足式机器人。
+    - id: D
+      text: |-
+        MPC 对模型误差完全免疫，不需要知道机器人质量或惯量；而 RL 在部署到真机时必须在板载 GPU 上持续运行 PPO 反向传播才能保持平衡。
+      is_correct: false
+      misconception: |-
+        MPC 高度依赖模型参数与状态估计精度（质量/质心偏移会显著影响平衡）；RL 真机部署时通常是**冻结权重**仅做前向推理，不需要在线 PPO 反传。
+  explanation: |-
+    **MPC vs RL：足式控制的两条主线与合流**：
+    - **凸 MPC / 模型控制路线**（如 MIT Cheetah 3）：
+      - 优势：无需百万步训练，显式写出摩擦锥、足端力上限、质心轨迹约束，物理可解释性强，调参逻辑清晰。
+      - 局限：实时算力受限于预测时域与模型复杂度（常简化为单刚体模型 SRBD），遇松软泥沙、打滑、外力骤撞或复杂全身碰撞时，建模假设容易失效。
+    - **强化学习（RL）路线**（如 Isaac Gym / Legged Gym 系列）：
+      - 优势：在并行仿真中经历大量域随机化（摩擦、载荷、延迟、地形高低差），端到端学出极强鲁棒性与恢复步态（如踹不倒、翻越台阶）；板载 CPU 上前向推理只需亚毫秒级。
+      - 局限：奖励工程复杂、易出现怪异步态（Reward Hacking），且缺乏严格的硬安全约束保证。
+    - 因此当前前沿系统常结合两者优点：例如用 MPC 提供可行参考或安全过滤，用 RL 处理未建模接触、视觉地形感知与全身灵巧适应。
+  references:
+    - "Di Carlo et al., Dynamic Locomotion in the MIT Cheetah 3 Through Convex Model-Predictive Control (IROS 2018)"
+    - "Rudin et al., Learning to Walk in Minutes Using Massively Parallel Deep Reinforcement Learning (CoRL 2022)"
+  tags:
+    - MPC
+    - RL Locomotion
+    - Whole-Body Control
+
+- id: emb_q20
+  domain_id: embodied_ai
+  primary_node_id: emb_locomotion_mpc_wbc
+  secondary_node_ids:
+    - emb_fk_ik_jacobian
+    - emb_pd_pid_servo
+  type: multi_choice
+  difficulty: 2
+  stem: |-
+    在人形机器人全身协调控制（Whole-Body Control, WBC）以及从人类视频/VR 遥操作向人形机器人做动作重定向（Motion Retargeting）的管线中，以下哪些技术认识或工程做法是正确的？（多选）
+  options:
+    - id: A
+      text: |-
+        层次化 WBC（Hierarchical WBC）通常把“保持浮动基座与接触足不打滑（动力学与摩擦锥约束）”置于最高优先级，将“手臂抓取位姿”或“默认站姿正则”放在次级优先级（利用高优先级任务的零空间求解），防止为了够物体而把自己拉倒。
+      is_correct: true
+      rationale: |-
+        零空间投影（Null-Space Projection）或分级 QP 允许在严格不破坏平衡与静摩擦约束的前提下，尽最大可能满足次级操作与姿态任务。
+    - id: B
+      text: |-
+        做人形动作重定向（Retargeting）时，只需把人类骨架的原始欧拉关节角按 1:1 原样复制给人形机器人，即使两人身高、臂长比例与关节自由度数量不同，双脚也绝不会穿地或悬空漂移。
+      is_correct: false
+      misconception: |-
+        不同身体比例下直接复制局部关节角会导致严重的脚底滑步、穿地/悬空和末端接触错位（例如无法同时对齐双脚触地和双手持物），必须做带比例缩放与接触约束的逆运动学/轨迹优化重定向。
+    - id: C
+      text: |-
+        由于人形机器人拥有浮动基座（Floating Base，6 个非驱动自由度），全身动力学中无法像固定底座机械臂那样任意给基座施加外力矩，必须通过足底接触力 $\lambda$（满足单边法向力与摩擦锥约束）来间接控制质心与姿态。
+      is_correct: true
+      rationale: |-
+        浮动基座模型 $M\ddot{q} + C + g = S^\top\tau + J_c^\top\lambda$ 中驱动选择矩阵 $S$ 对基座 6 维为 0，只能借助地面接触反力驱动全身平衡。
+    - id: D
+      text: |-
+        WBC 只需解决运动学层面的多任务位置分配，完全不需要考虑关节力矩上限、地面摩擦系数或脚底支撑多边形（Support Polygon），这些因素仅会影响外观美观度。
+      is_correct: false
+      misconception: |-
+        WBC 的核心正是耦合全身动力学与物理可行性约束（力矩极限、摩擦锥、单边接触力、零力矩点/支撑多边形）；忽视这些约束会直接导致滑脚与摔倒。
+    - id: E
+      text: |-
+        高质量的人形遥操作动作重定向通常会综合考虑骨骼比例匹配、关键点（手/脚/骨盆）空间对齐、脚部触地防滑约束以及关节限位/自碰撞避让，并输出动力学可行的参考轨迹供 WBC 或 RL 跟踪器使用。
+      is_correct: true
+      rationale: |-
+        仅满足几何对齐的重定向动作往往违背质心平衡或力矩限制，结合碰撞避让、关节限位与物理跟踪验证是人形遥操作与模仿学习落地的关键前置步骤。
+  explanation: |-
+    **全身协调（WBC）与人形重定向的物理核心**：
+    - **浮动基座本质**：固定在桌子上的机械臂有底座牢牢拉住反作用力；而人形机器人是**欠驱动浮动基座系统**，上半身挥拳或弯腰捡物产生的反作用力矩必须由足底与地面的接触力 $\lambda$ 抵消。如果足底需要“拉住地面”（法向力为负）或切向力超出摩擦锥 $\mu f_z$，机器人立刻就会翘脚或滑倒。
+    - **WBC 的任务优先级**：通过零空间投影或层次化二次规划（HQP），硬约束（动力学方程、摩擦锥、关节力矩限位） > 平衡与足部接触任务 > 躯干/头部/双臂操作任务 > 姿态正则。
+    - **动作重定向（Retargeting）的难点**：人类与人形机器人在骨长比例、质量分布、关节自由度与限位上都不同。直接拷关节角会产生严重穿模与浮空；现代管线（如 PHC / OmniH2O / ASAP 等）结合比例缩放、IK/接触约束优化以及 RL 全身动力学跟踪，确保生成的动作既“像人”又“站得住”。
+  references:
+    - "Sentis & Khatib, Synthesis of Whole-Body Behaviors through Hierarchical Control of Behavioral Primitives (IJRR 2005)"
+    - "He et al., OmniH2O: Universal and Dexterous Human-to-Humanoid Whole-Body Teleoperation and Learning (CoRL 2024)"
+  tags:
+    - Whole-Body Control
+    - Retargeting
+    - Floating Base
+    - Task Hierarchy
+
+- id: emb_q21
+  domain_id: embodied_ai
+  primary_node_id: emb_locomotion_mpc_wbc
+  secondary_node_ids:
+    - rl_trpo_ppo
+    - emb_pd_pid_servo
+  type: scenario_diagnosis
+  difficulty: 3
+  stem: |-
+    某团队为一台四足机器人设计了经典的质心动力学 MPC（Centroidal / Single Rigid-Body MPC）配合底层 WBC。平地小跑（Trot）时姿态平稳；但一旦需要机器人连续跨越多个间距紧凑的高台阶并抵抗侧向强推时，暴露出两个现象：① 将预测时域 $N$ 从 10 步延长到 40 步（步长 30 ms）后，求解耗时超出控制周期引发严重丢帧摔倒；② 退回短时域（如仅 3–5 步）时虽然算得足够快，但机器人在跨步前几乎“看不见”后续台阶落差，频繁提前压低质心并侧翻。以下哪项诊断与演进方案最合理？
+  options:
+    - id: A
+      text: |-
+        只要把质心 MPC 的所有摩擦锥和动力学等式约束全部删掉，让优化问题退化成无约束平均平滑，就可以在 1 ms 内算出 100 步精确跨台阶力矩且绝不会打滑摔倒。
+      is_correct: false
+      misconception: |-
+        删去摩擦锥与动力学约束后求解出的足端力违背物理可行性（如要求地面产生拉力或无限切向摩擦），上真机只会立刻打滑摔倒。
+    - id: B
+      text: |-
+        短时域侧翻说明 MPC 预测步长绝对越大越好，因此正确的工程方案是在真机上保持 40 步全时域不变，把 WBC 与关节伺服环频率也一并降到与 MPC 求解相同的 3 Hz，确保严格同步。
+      is_correct: false
+      misconception: |-
+        3 Hz 的伺服频率远低于足式平衡所需的控制带宽，机器人连一次着地冲击都来不及响应就会倾覆。
+    - id: C
+      text: |-
+        暴露了在线 MPC 在预见时域与实时算力间的瓶颈：可改用近密远疏非均匀步长，或引入 RL 将长程预判离线编译进极速网络。
+      is_correct: true
+      rationale: |-
+        凸 MPC 算力大致随预测时域呈线性至三次增长；“近密远疏”离散与异步高低频分层缓解了 MPC 计算瓶颈，而 RL 则将远视界价值函数（Critic）与长程反馈离线编译进极速前向策略。
+    - id: D
+      text: |-
+        应当把预测时域固定为 40 步的同时，改用低频单步的质心平均速度替代足端接触反力规划，并彻底关闭所有摆动腿落足点更新，以大幅压缩求解维度。
+      is_correct: false
+      misconception: |-
+        在连续台阶与强侧向推力下，动态调整落足点（Capture Point / Raibert 启发式或在线优化）与准确分配支撑相地面反力恰恰是防止侧翻的关键，关闭落足点更新会丧失恢复能力。
+  explanation: |-
+    **MPC 预测时域的“远视 vs 实时”两难**：
+    - 质心 MPC（SRBD-MPC）在每个周期求解一个覆盖未来 $T_H = N \cdot \Delta t$ 的约束优化问题：
+      - **时域太短**（如 0.1 s，不足半个步态周期）：控制器变得“近视”，无法提前分配起跳冲量或为后续高台阶调整质心高度与角动量，遇突发侧推也难以及时规划多步救回。
+      - **时域太长**（如 1.2 s）：QP 变量与约束数量成倍膨胀（稀疏求解仍受步数限制），加上非实时波动导致**求解延迟本身就足以引发失稳**。
+    - **典型工程折中与演进**：
+      1. **非均匀预测步长（Move Blocking / Non-uniform Horizon）**：近处 0–0.2 s 用细步长（20–30 ms）保证动态精度，远处 0.2–1.0 s 用粗步长（80–100 ms）拉长视野而不暴增变量数；
+      2. **高频底层 + 中频 MPC 解耦**：WBC 与 PD 跑在 500–1000 Hz，MPC 跑在 20–50 Hz 滚动更新期望反力；
+      3. **RL 替代/融合**：RL 在离线训练时通过折扣回报 $V(s)$ 把长时域多步预判“压缩”进轻量 MLP 中，真机推理仅需亚毫秒，彻底绕开了在线长时域 QP 求解延迟瓶颈。
+  references:
+    - "Grandia et al., Perceptive Locomotion through Nonlinear Model-Predictive Control (IEEE TRO 2023)"
+    - "Miki et al., Learning Robust Perceptive Locomotion for Quadrupedal Robots in the Wild (Science Robotics 2022)"
+  tags:
+    - MPC
+    - Horizon Tradeoff
+    - RL Locomotion
+    - Centroidal Dynamics
+
+- id: emb_q22
+  domain_id: embodied_ai
+  primary_node_id: emb_3d_spatial_perception
+  secondary_node_ids:
+    - emb_frames_se3
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在针孔相机（Pinhole Camera）模型中，已知相机内参矩阵 $K$ 给出焦距 $(f_x, f_y)$ 和主点光心 $(c_x, c_y)$，某像素 $(u, v)$ 对应的有效深度值为 $Z$（单位：米）。如果要把该像素反投影（Back-project）为**相机坐标系**下的三维空间点 $(X, Y, Z)$，以下哪个公式正确？
+  options:
+    - id: A
+      text: |-
+        $X = \dfrac{u \cdot f_x}{Z} + c_x,\quad Y = \dfrac{v \cdot f_y}{Z} + c_y$，因为焦距越长像素对应的横向物理间距就越宽。
+      is_correct: false
+      misconception: |-
+        公式与相似三角形几何完全相反：深度 $Z$ 越远（物体越远），同样像素偏差对应的真实物理横向尺寸应该越**大**（与 $Z$ 成正比、与 $f$ 成反比），且需先减去主点 $(c_x, c_y)$。
+    - id: B
+      text: |-
+        $X = (u - c_x) \cdot f_x \cdot Z,\quad Y = (v - c_y) \cdot f_y \cdot Z$，先去除光心偏置后将像素坐标乘以焦距再放大深度。
+      is_correct: false
+      misconception: |-
+        焦距 $f_x, f_y$ 的单位是像素，正投影是 $u = f_x \frac{X}{Z} + c_x$；反解 $X$ 时必须**除以** $f_x$ 而非乘以 $f_x$，否则量纲和尺度错放大了 $f_x^2$ 倍（数十万倍）。
+    - id: C
+      text: |-
+        $X = (v - c_x)\dfrac{Z}{f_y},\quad Y = (u - c_y)\dfrac{Z}{f_x}$，把行索引作为横向物理坐标并用垂直焦距来统一修正宽长比。
+      is_correct: false
+      misconception: |-
+        混淆了像素横纵坐标与内参配对关系：在标准图像坐标系中 $u$（列方向）对应 $X, f_x, c_x$，$v$（行方向）对应 $Y, f_y, c_y$，交叉配对会导致点云镜像畸变。
+    - id: D
+      text: |-
+        $X = \dfrac{(u - c_x)\,Z}{f_x},\quad Y = \dfrac{(v - c_y)\,Z}{f_y}$，先减主点偏移再按相似三角形缩放。
+      is_correct: true
+      rationale: |-
+        由针孔投影公式 $u = f_x X / Z + c_x$ 与 $v = f_y Y / Z + c_y$ 直接代数反解即得，且物理量纲与远大近小透视规律完全吻合。
+  explanation: |-
+    **从相似三角形一眼记住投影与反投影**：
+    - 针孔相机正向投影将相机系 3D 点 $(X, Y, Z)$ 投到图像平面像素 $(u, v)$：
+      $$Z \begin{bmatrix} u \\ v \\ 1 \end{bmatrix} = K \begin{bmatrix} X \\ Y \\ Z \end{bmatrix} = \begin{bmatrix} f_x & 0 & c_x \\ 0 & f_y & c_y \\ 0 & 0 & 1 \end{bmatrix} \begin{bmatrix} X \\ Y \\ Z \end{bmatrix}$$
+    - 反过来做**反投影（Back-projection）**生成点云，只需两边左乘 $K^{-1}$ 并展开：
+      $$X = \frac{(u - c_x)\,Z}{f_x}, \qquad Y = \frac{(v - c_y)\,Z}{f_y}, \qquad Z = Z$$
+    - **量纲自检小窍门**：$(u - c_x)$ 和 $f_x$ 单位都是“像素”，二者相除变成无量纲比值，再乘以米制深度 $Z$，得到的 $(X, Y)$ 自然就是“米”！
+    - 物理直觉：离相机越远（$Z$ 越大），相邻两个像素对应的真实空间距离越大，即 $\Delta X = \frac{Z}{f_x}\Delta u$。
+  references:
+    - "Hartley & Zisserman, Multiple View Geometry in Computer Vision, Ch. 6 (Camera Models)"
+  tags:
+    - Pinhole
+    - Point Cloud
+    - Camera Intrinsics
+
+- id: emb_q23
+  domain_id: embodied_ai
+  primary_node_id: emb_3d_spatial_perception
+  secondary_node_ids:
+    - ml_arch_inductive
+    - emb_action_observation_spaces
+  type: multi_choice
+  difficulty: 2
+  stem: |-
+    在搭建真实桌面具身感知策略（如抓取玻璃杯、不锈钢餐具或进行跨视角泛化）时，关于消费级 RGB-D 深度相机的物理失效模式以及“多视角 2D 视觉特征 vs 显式 3D 点云/体素表征”的策略权衡，哪些说法是正确的？（多选）
+  options:
+    - id: A
+      text: |-
+        结构光或红外双目 RGB-D 相机在面对透明玻璃、镜面不锈钢或极低纹理纯黑吸光材质时，常出现大面积深度空洞（置 0）、穿透到桌面后方或严重飞点噪声，直接把原始点云送入策略极易漏抓或误判物体位置。
+      is_correct: true
+      rationale: |-
+        主动红外图案会被玻璃折射穿透、被金属镜面全反射或被深色材质吸收，导致双目匹配失败或 ToF 多路径伪影，这是真实 RGB-D 操作的核心痛点。
+    - id: B
+      text: |-
+        由于 3D 点云天然由米制坐标组成，只要将多视角 RGB-D 全部拼接成点云喂给 PointNet，就完全不需要任何相机外参标定误差校正，也不受桌面背景遮挡影响。
+      is_correct: false
+      misconception: |-
+        多相机点云融合极度依赖精确的外参标定 ${}^{\text{base}}T_{\text{cam}}$；只要外参旋转偏 $1^\circ$，两视角同一物体就会重影错开数厘米，遮挡区域同样仍是点云盲区。
+    - id: C
+      text: |-
+        2D 多视角 RGB 策略因为没有显式深度通道，因此在空间泛化时必然完全无法利用不同视角间的三角视差几何，哪怕增加手眼相机和海量多样化数据也无法完成毫米级插拔。
+      is_correct: false
+      misconception: |-
+        大量工作（如 ACT、ALOHA、π0）已证明多视角 2D RGB（尤其是第三人称 + 腕部近场相机）能通过隐式立体线索与大规模预训练 ViT 实现极高精度的精细操作。
+    - id: D
+      text: |-
+        3D 点云/体素表征在桌面几何裁剪（Crop Workspace）、物体空间位置外推与少样本跨场景泛化上通常具备更强的三维归纳偏置；而 2D 视觉表征更容易直接复用大规模互联网预训练视觉/VLM 基座并保留透明/反光物体的高频外观纹理。
+      is_correct: true
+      rationale: |-
+        这准确总结了 3D 策略（如 DP3 / PerAct / RVT）与 2D 预训练策略（如 RT-2 / OpenVLA / π0）各自最突出的优势与互补性。
+  explanation: |-
+    **具身 2D vs 3D 表征的核心权衡**：
+    - **RGB-D 的物理软肋**：消费级深度传感器（RealSense、Azure Kinect 等）在透明玻璃杯、抛光金属、细线/软体边缘及强阳光下容易出现空洞（0 值）、穿透和飞点（Flying Pixels）。因此在真实部署中常需配合深度裁剪、去飞点滤波、RGB 辅助补全或隐式立体视觉模型。
+    - **显式 3D 表征（Point Cloud / Voxel，如 PerAct、DP3）**：
+      - 优势：天然编码公制尺度与空间几何，容易直接按机器人工作空间做 3D 裁剪去背景，对相机视角变动与物体平移泛化更强，少样本演示下学习效率很高。
+      - 局限：重度依赖多视角外参标定精度与深度质量；相比互联网海量 2D 图文语料，高质量 3D 点云预训练基座规模小得多。
+    - **多视角 2D 特征（ViT / ResNet，如 ACT、OpenVLA、π0）**：
+      - 优势：无缝继承亿级图文预训练语义与纹理理解，对透明/反光物体依然清晰可见，且免受深度空洞干扰。
+      - 局限：需要更多多视角/多位置数据才能学会隐式 3D 几何，对未见过的相机外参和大幅物体空间位移外推能力相对较弱。
+  references:
+    - "Ze et al., 3D Diffusion Policy: Generalizable Visuomotor Policy Learning via Simple 3D Representations (RSS 2024)"
+    - "Shridhar et al., Perceiver-Actor: A Multi-Task Transformer for Robotic Manipulation (CoRL 2022)"
+  tags:
+    - RGB-D
+    - Point Cloud
+    - Spatial Policy
+    - 2D vs 3D
+
+- id: emb_q24
+  domain_id: embodied_ai
+  primary_node_id: emb_3d_spatial_perception
+  secondary_node_ids:
+    - emb_frames_se3
+    - mc_tensor_broadcast_attention
+  type: code_debug
+  difficulty: 3
+  code_language: python
+  stem: |-
+    某工程师编写了将 16 位毫米级深度图（形状 `H=480, W=640`）反投影为相机坐标系三维点云的函数。该函数运行全程不报任何维度或类型错误，在方形且光心居中的合成单测图（如 `256×256`、`fx=fy, cx=cy` 且中心单个像素有效）上测试也通过；但在真实 `640×480` 相机采集的桌面数据上，水平桌面竟然竖直立起变成一堵侧墙，且机械臂向左移动时点云反而上下运动。请找出代码中唯一的致命缺陷：
+  code_snippet: |-
+    import numpy as np
+
+    def depth_to_point_cloud(
+        depth_mm: np.ndarray,
+        fx: float,
+        fy: float,
+        cx: float,
+        cy: float,
+    ) -> np.ndarray:
+        # depth_mm: (H, W) uint16 in millimeters
+        H, W = depth_mm.shape
+        z = depth_mm.astype(np.float32) * 1e-3
+        valid = z > 0.0
+
+        u_grid, v_grid = np.meshgrid(
+            np.arange(H, dtype=np.float32),
+            np.arange(W, dtype=np.float32),
+            indexing="ij",
+        )
+        x = (u_grid[valid] - cx) * z[valid] / fx
+        y = (v_grid[valid] - cy) * z[valid] / fy
+        return np.stack([x, y, z[valid]], axis=-1)
+  options:
+    - id: A
+      text: |-
+        第 15–19 行 `meshgrid` 在 `indexing="ij"` 下把行与列反解成了 `u_grid, v_grid`，应改为 `v_grid, u_grid`。
+      is_correct: true
+      rationale: |-
+        错误赋值导致横向 `u` 与纵向 `v` 完全互换（两个输出数组形状同为 `(H, W)` 故绝不报错），使重构点云沿 $X=Y$ 对角线转置镜像，桌面竖成侧墙且左右/上下颠倒。
+    - id: B
+      text: |-
+        第 12 行毫米转米应该乘以 `1e3` 而不是 `1e-3`，否则深度值缩小一百万倍会导致水平桌面被压成垂直平面。
+      is_correct: false
+      misconception: |-
+        $1\text{ m} = 1000\text{ mm}$，所以毫米转米确实是 `* 1e-3`（`/ 1000.0`）；且纯等比例缩放不会让水平面旋转变成竖直侧墙，也不会使左右运动变成上下运动。
+    - id: C
+      text: |-
+        第 20–21 行反投影公式应把除以 `fx, fy` 改为除以 `fy, fx`，因为 NumPy 默认行优先存储导致焦距参数与像素轴向相反。
+      is_correct: false
+      misconception: |-
+        标准针孔内参定义中 `fx, cx` 始终绑定图像列坐标 `u`（水平方向），`fy, cy` 始终绑定图像行坐标 `v`（垂直方向）；互换焦距无法修复 `u_grid/v_grid` 轴向整体互换。
+    - id: D
+      text: |-
+        第 22 行 `np.stack` 必须改为 `axis=0` 并返回 `(3, N)`，因为按 `axis=-1` 堆叠会把三个坐标轴隐式交换成 `(y, z, x)`。
+      is_correct: false
+      misconception: |-
+        `np.stack([x, y, z], axis=-1)` 输出标准 `(N, 3)` 点云数组，列序严格为 `[X, Y, Z]`；改用 `axis=0` 只会转置为 `(3, N)` 而不会修复点云本身的空间方向。
+  explanation: |-
+    **NumPy `meshgrid` 里最坑的“静音转置” Bug**：
+    - `np.meshgrid` 两种索引模式极易混淆：
+      - **`indexing="ij"`（矩阵下标顺序）**：第一个参数对应第 0 轴（行 `v`，范围 `0..H-1`），第二个参数对应第 1 轴（列 `u`，范围 `0..W-1`），两个输出形状均为 `(H, W)`。正确写法：`v_grid, u_grid = np.meshgrid(np.arange(H), np.arange(W), indexing="ij")`。
+      - **`indexing="xy"`（笛卡尔图像顺序，默认）**：第一个参数对应列 `u`（`0..W-1`），第二个参数对应行 `v`（`0..H-1`），输出形状为 `(H, W)`。正确写法：`u_grid, v_grid = np.meshgrid(np.arange(W), np.arange(H), indexing="xy")`。
+    - 本题代码把 `indexing="ij"` 下的 `(v_grid, u_grid)` 反接成了 `(u_grid, v_grid)`。因为两者形状**都是 `(480, 640)`**，Python 全程不报任何维度错！在方形居中单测中 $u=v$ 恰好躲过检查；一上真机，不仅 `u` 与 `v` 整体对调（桌面立成侧墙、左右变上下），还把 `cx`（~320）从 `0..479` 中减掉、`cy`（~240）从 `0..639` 中减掉，彻底摧毁三维几何。
+  references:
+    - "NumPy Documentation: numpy.meshgrid (ij vs xy indexing)"
+    - "Open3D / RealSense Depth Back-Projection Conventions"
+  tags:
+    - Point Cloud
+    - Pinhole
+    - meshgrid
+    - RGB-D
+
+- id: emb_q25
+  domain_id: embodied_ai
+  primary_node_id: emb_bc_dagger_shift
+  secondary_node_ids:
+    - ml_generalization_reg
+    - emb_action_observation_spaces
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在标准单步行为克隆（Behavior Cloning, BC）中，假设策略在专家访问的状态分布 $d^{\pi^*}$ 上以监督学习达到较小的单步动作错误率 $\epsilon \in (0, 1)$。将该策略部署到长度为 $T$ 的闭环控制任务中时，最坏情况下的累积任务误差（或期望失败代价）随步长 $T$ 如何增长，其核心原因是什么？
+  options:
+    - id: A
+      text: |-
+        误差随步长 $T$ 呈指数级 $\Omega(2^T \epsilon)$ 爆炸，因为神经网络的前向推理误差在每一时间步都会经由反向传播再次污染策略网络参数并使状态空间完全不可逆。
+      is_correct: false
+      misconception: |-
+        推理部署阶段策略参数已冻结，不存在反向传播污染参数的过程；经典 BC 复合误差上界是随步长 $T$ 呈二次方 $O(T^2 \epsilon)$ 增长，而非指数级爆炸。
+    - id: B
+      text: |-
+        误差随步长 $T$ 呈二次方 $O(T^2 \epsilon)$ 增长，因为每一步微小动作偏差都会把机器人带到专家很少覆盖的分布外状态（Covariate Shift），导致后续每步错误率上升并不断累积。
+      is_correct: true
+      rationale: |-
+        第 $t$ 步发生偏离的概率约为 $O(t\epsilon)$，一旦偏离后剩余 $(T - t)$ 步都可能持续出错，对 $t = 1 \dots T$ 求和即得到 $O(T^2 \epsilon)$ 的复合误差上界。
+    - id: C
+      text: |-
+        误差随步长 $T$ 呈线性 $O(T \epsilon)$ 增长，因为只要数据集满足独立同分布（i.i.d.）划分并在验证集上取得较低的 MSE 或交叉熵，测试时的闭环状态访问分布就与训练集保持完全一致。
+      is_correct: false
+      misconception: |-
+        闭环序贯决策破坏了 i.i.d. 假设：当前动作会改变下一时刻观测状态，因此测试分布 $d^{\pi_\theta}$ 会随误差逐渐偏离训练分布 $d^{\pi^*}$，线性上界 $O(T\epsilon)$ 仅适用于不反馈影响后续状态的预测任务。
+    - id: D
+      text: |-
+        误差与步长 $T$ 无关，始终保持在常数 $O(\epsilon)$ 量级，因为闭环控制回路中的传感器反馈会自动将偏离轨迹拉回专家分布，无需任何额外纠偏数据。
+      is_correct: false
+      misconception: |-
+        单纯的传感器观测反馈只能让策略“看见”自身已偏离，若训练集中从未包含从该偏离状态拉回的恢复示范，模仿策略本身反而更容易输出错误或发散动作。
+  explanation: |-
+    **行为克隆（BC）的复合误差（Compounding Error）与分布偏移（Covariate Shift）**：
+    - 在离线监督学习中，我们最小化的是专家状态分布 $d^{\pi^*}$ 上的期望损失，得到单步出错概率上界 $\epsilon$。
+    - 但闭环部署时，策略面对的是**自身诱导出的状态分布** $d^{\pi_\theta}$。若每步有概率 $\epsilon$ 偏离专家轨迹，且一旦偏离后可能每步产生至多 $1$ 的代价，则总期望代价满足（Ross & Bagnell, 2010）：
+      $$J(\pi_\theta) - J(\pi^*) \le O(T^2 \epsilon)$$
+    - 与非序贯监督学习中的 $O(T\epsilon)$ 不同，这里多出来的 $T$ 因子正是**反馈闭环放大分布偏移**的结果：前期一步失误会改变后续全部输入分布，使误差像滚雪球一样积累。
+    - 常见缓解思路包括：DAgger 交互式纠偏、多步动作分块（Action Chunking）、数据增强/微扰恢复采集以及引入 RL 闭环微调。
+  references:
+    - "Ross & Bagnell, Efficient Reductions for Imitation Learning (AISTATS 2010)"
+  tags:
+    - Behavior Cloning
+    - Covariate Shift
+    - Compounding Error
+
+- id: emb_q26
+  domain_id: embodied_ai
+  primary_node_id: emb_bc_dagger_shift
+  secondary_node_ids:
+    - rl_mdp_bellman
+    - emb_teleop_data_flywheel
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    为缓解行为克隆在长时序任务中的复合误差，DAgger（Dataset Aggregation）采用了多轮迭代式数据聚合训练。下列哪项准确描述了 DAgger 在第 $i$ 轮的核心采样与标注机制，以及它为何能把误差上界从 $O(T^2 \epsilon)$ 降至 $O(T \epsilon)$？
+  options:
+    - id: A
+      text: |-
+        第 $i$ 轮完全由人类专家在全新环境中从零演示一条完整轨迹，同时丢弃前 $i-1$ 轮收集到的全部历史数据，以保证当前训练集始终只包含最新最优行为分布。
+      is_correct: false
+      misconception: |-
+        丢弃历史数据且只让专家独立演示，得到的依然是专家自身分布 $d^{\pi^*}$ 上的静态样本，无法覆盖当前策略 $\pi_i$ 容易误入的偏离状态，且容易引发灾难性遗忘。
+    - id: B
+      text: |-
+        第 $i$ 轮固定使用当前策略 $\pi_i$ 在环境中执行并收集奖励信号，随后直接根据标量回报筛选出高回报轨迹加入数据集，完全不需要专家在偏离状态下提供纠正动作标签。
+      is_correct: false
+      misconception: |-
+        按回报筛选高分轨迹属于过滤式 BC（Filtered BC / RWR）思路，无法为策略已经陷入的低分偏离状态补充“应该怎么救回来”的动作监督信号。
+    - id: C
+      text: |-
+        第 $i$ 轮向原始专家轨迹的 RGB 图像中加入大幅随机高斯噪声与颜色抖动，再复用原始专家动作作为标签重新训练，以此让模型等价于见过了所有动力学偏离后的状态。
+      is_correct: false
+      misconception: |-
+        纯图像噪声增强无法改变机器人本体所处的真实几何位置与接触状态，因此无法给出偏离目标位姿时所需的物理纠正动作（例如向左偏了 3 cm 后必须向右修正）。
+    - id: D
+      text: |-
+        第 $i$ 轮用策略与专家的混合策略执行以访问策略诱导的状态分布，同时请专家对这些实际访问到的状态补标最优纠正动作，并将新数据并入累积数据集重新训练下一轮策略。
+      is_correct: true
+      rationale: |-
+        通过在策略真实诱导分布 $d^{\pi_i}$ 上获取专家标签并不断聚合数据集，DAgger 将序贯决策问题归约为在线无悔学习，使状态分布与训练分布逐步对齐。
+  explanation: |-
+    **DAgger（Dataset Aggregation）的核心机制与直觉**：
+    - 第 $i$ 轮执行混合行为策略 $\pi_{\mathrm{mix}} = \beta_i \pi^* + (1 - \beta_i)\pi_i$（其中 $\beta_i$ 随轮次逐步衰减到 $0$），让机器人真正走到**当前策略容易犯错的分布外状态** $s \sim d^{\pi_{\mathrm{mix}}}$。
+    - 随后由专家（仿真特权控制器或真机接管的人类遥操作员）对这些状态给出纠正动作 $a^* = \pi^*(s)$，构成新批次 $\mathcal{D}_i = \{(s, \pi^*(s))\}$。
+    - 将 $\mathcal{D}_i$ **聚合（Aggregate）**到历史数据 $\mathcal{D} \leftarrow \mathcal{D} \cup \mathcal{D}_i$ 后重新训练 $\pi_{i+1}$。
+    - 理论意义：DAgger 把原本“测试分布偏离训练分布”的问题，转化为在自身诱导出分布上的在线学习（Follow-the-Leader），从而在满足无悔条件下将总误差上界从 $O(T^2 \epsilon)$ 收紧至 $O(T\epsilon)$。
+    - 真机工程中常用其变体 HG-DAgger（Human-Gated DAgger），仅在人类察觉即将出错时接管介入以降低标注负担。
+  references:
+    - "Ross, Gordon, Bagnell, A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning (AISTATS 2011)"
+    - "Kelly et al., HG-DAgger: Interactive Imitation Learning with Human Experts (ICRA 2019)"
+  tags:
+    - DAgger
+    - Interactive Imitation Learning
+    - Covariate Shift
+
+- id: emb_q27
+  domain_id: embodied_ai
+  primary_node_id: emb_bc_dagger_shift
+  secondary_node_ids:
+    - emb_act_chunking_cvae
+    - emb_teleop_data_flywheel
+  type: scenario_diagnosis
+  difficulty: 3
+  stem: |-
+    某团队用单个当前帧 RGB 图像与当前关节角作为观测，训练了一个确定性单步 MLP 行为克隆策略来完成“先伸手抓取桌面杯子，停顿确认抓稳后再抬起”的任务。验证集单步 MSE 很低，但真机部署时机械臂刚靠近杯子或在杯口上方反复小幅停顿、原地抖动，始终无法顺利进入“抬起”阶段。以下哪项是最可能的根因诊断？
+  options:
+    - id: A
+      text: |-
+        任务与人类遥操作数据具有明显的非马尔可夫性（当前帧观测无法区分刚抵达还是已完成停顿），单步回归把“继续静止”与“开始抬起”平均成了接近零的速度，将策略锁死在局部不动点。
+      is_correct: true
+      rationale: |-
+        停顿与起步在单帧外观上几乎相同；确定性 MSE 回归在双峰动作（零速度 vs 向上速度）之间输出条件均值，导致动作幅值衰减到极小，从而无限滞留在杯口附近。
+    - id: B
+      text: |-
+        当前关节角输入使用了弧度制而非角度制，导致 MLP 第一层线性变换出现数值上溢，从而使输出速度在杯口正上方精确饱和为零。
+      is_correct: false
+      misconception: |-
+        弧度制数值范围（通常在 $[-\pi, \pi]$）反而比角度制更温和且不易溢出；即使量纲需要归一化，也不会特异性地在“停顿确认抓稳”阶段把速度精确锁在零。
+    - id: C
+      text: |-
+        验证集 MSE 较低说明网络已经完全学到了完整的时序状态转移规律，真机停顿必然只是由于机器人底层伺服控制器的通信波特率不足所引起。
+      is_correct: false
+      misconception: |-
+        单帧低 MSE 只反映边缘条件期望误差小，并不能保证策略具备闭环推进能力；停顿锁死是典型的单步 BC 非马尔可夫退化现象，而非单纯串口通信带宽问题。
+    - id: D
+      text: |-
+        行为克隆训练过程中没有启用余弦退火学习率调度，导致网络在收敛后期丢失了对桌面背景纹理的高频记忆，从而无法检测到桌面是否存在物体。
+      is_correct: false
+      misconception: |-
+        机械臂已经成功靠近杯子并悬停在杯口，说明空间目标定位基本正常；缺少学习率退火不会专门诱发杯口处的犹豫停顿与动作零均值塌缩。
+  explanation: |-
+    **单步行为克隆中的非马尔可夫犹豫停顿（Non-Markovian Pause / Freezing）**：
+    - 人类遥操作演示里经常包含自然的停顿、微调、确认抓稳等行为。对于单步无历史记忆策略 $\pi(a_t \mid o_t)$，**“刚到达杯口、准备停下”**与**“已经停顿完毕、准备抬起”**对应的单帧观测 $o_t$ 几乎完全相同。
+    - 此时真实条件动作分布 $P(a_t \mid o_t)$ 在“原地不动（$a \approx 0$）”和“向上抬起（$a > 0$）”之间呈多峰或时序依赖状态。
+    - 用确定性策略配合 MSE/L1 回归训练时，模型趋向输出条件均值（或中位数），使抬升动作被大量停顿帧拉低到接近零的小动作；更糟的是，**小动作让机器人下一帧仍停在几乎相同的观测 $o_{t+1} \approx o_t$**，形成自我强化的“冻结陷阱”。
+    - **工程解法**：① 数据清洗时剔除无意义的静止/犹豫帧（idle frame filtering）；② 引入观测历史栈 $o_{t-h:t}$ 或循环/Transformer 记忆；③ 使用 **Action Chunking**（预测未来 $k$ 步连续动作块），从根本上迫使模型承诺连贯动作序列而非逐帧犹豫。
+  references:
+    - "Zhao et al., Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware (RSS 2023)"
+    - "de Haan et al., Causal Confusion in Imitation Learning (NeurIPS 2019)"
+  tags:
+    - Non-Markovian
+    - Behavior Cloning
+    - Freezing Problem
+
+- id: emb_q28
+  domain_id: embodied_ai
+  primary_node_id: emb_act_chunking_cvae
+  secondary_node_ids:
+    - emb_bc_dagger_shift
+    - emb_action_observation_spaces
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在 ACT（Action Chunking with Transformers）中，策略在每个决策时刻不再只预测单步动作 $a_t$，而是直接预测未来连续 $k$ 步的动作序列 $(a_t, a_{t+1}, \dots, a_{t+k-1})$。这种“动作分块（Action Chunking）”设计最核心的两个直接收益是什么？
+  options:
+    - id: A
+      text: |-
+        彻底免除策略训练阶段的图像编码器前向计算，并使模型能够在没有任何示范数据的情况下自动通过在线奖励探索出最优双臂协作轨迹。
+      is_correct: false
+      misconception: |-
+        Action Chunking 依然依赖视觉编码器提取当前帧特征，也仍然是纯离线模仿学习方法，并不会引入在线奖励探索机制来替代示范数据。
+    - id: B
+      text: |-
+        将机械臂自由度压缩为单一标量指令并替代底层 PD 关节伺服环，使机器人仅需输出末端力矩最大值即可完成全部精细插拔装配任务。
+      is_correct: false
+      misconception: |-
+        Action Chunking 改变的是预测的时间跨度（从 $1$ 步变为 $k$ 步），并未降低动作空间自由度，通常仍输出目标关节位置并交由底层 PD/伺服环跟踪执行。
+    - id: C
+      text: |-
+        将长时序任务的有效决策步数压缩约 $k$ 倍以减轻误差累积，同时在块内保持动作时间连贯性，从而显著缓解非马尔可夫停顿与高频切换抖动。
+      is_correct: true
+      rationale: |-
+        一次预测 $k$ 步使开环子段内的决策次数减少为原来的 $1/k$，且 Transformer 解码器能建模块内连续动作相关性，有效打破单步犹豫僵局。
+    - id: D
+      text: |-
+        保证策略在任意未知物体位置与外力撞击扰动下都能实现零延迟闭环避障，因为预测窗口 $k$ 越大意味着系统对突发环境变化的响应频率越高。
+      is_correct: false
+      misconception: |-
+        恰恰相反，如果在不重规划的情况下完整开环执行过大的动作块 $k$，策略对中途突发扰动的闭环反应反而会变慢，需要在连贯性与响应性之间折中。
+  explanation: |-
+    **Action Chunking 的核心收益与代价权衡**：
+    1. **缩短有效决策视野**：若原任务长 $T$ 步、块长 $k$ 步，若按块决策，独立决策次数从 $T$ 降至 $T/k$，直接压缩了复合误差积累的机会。
+    2. **缓解非马尔可夫停顿**：即使单帧存在一定歧义，模型也被监督去生成一段完整的“接近—闭合—抬升”子轨迹，显著降低每一步重新犹豫并平均到零速度的风险。
+    3. **平滑动作并降低抖动**：联合预测 $k$ 步动作序列能保持块内速度与加速度的一致性。
+    - 需要注意的代价是：若完全开环执行完整 $k$ 步才重新观测，在物体被突然移走或发生意外接触时反应会变迟钝，因此 ACT 进一步配套了 **Temporal Ensembling** 在每一步重算并与历史预测加权融合。
+  references:
+    - "Zhao et al., Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware (RSS 2023)"
+  tags:
+    - ACT
+    - Action Chunking
+    - Imitation Learning
+
+- id: emb_q29
+  domain_id: embodied_ai
+  primary_node_id: emb_act_chunking_cvae
+  secondary_node_ids:
+    - gw_vae_vq
+    - mc_prob_info
+  type: multi_choice
+  difficulty: 2
+  stem: |-
+    ACT 将策略建模为一个条件变分自编码器（CVAE）：训练时使用编码器从当前状态与专家动作块推断潜变量 $z$，并用解码器重构动作块；推理时则丢弃编码器。关于 ACT 中潜变量 $z$ 与 KL 散度正则项的设计，以下哪些说法是正确的？（多选）
+  options:
+    - id: A
+      text: |-
+        训练阶段必须始终令 $z$ 为不可学习的零向量，仅靠增大动作重构的 L1 损失权重即可让解码器在多模态人类演示之间自由切换而不会发生平均。
+      is_correct: false
+      misconception: |-
+        若 $z$ 恒为零，解码器就退化为确定性回归模型，面对同一观测下的多条合法轨迹（如从左侧或右侧接近目标）仍会输出无意义的折中平均动作。
+    - id: B
+      text: |-
+        CVAE 编码器仅在训练期启用，接收关节状态与目标动作序列以捕获当前演示片段的隐式“风格/意图”变化，避免解码器在多峰人类示范上做确定性均值塌缩。
+      is_correct: true
+      rationale: |-
+        给定风格变量 $z$ 后，目标动作序列变得近似单峰、更易被 L1 损失准确重构；推理时不再输入真实动作，因此编码器被自然丢弃。
+    - id: C
+      text: |-
+        推理阶段应随机输入一段离线专家的完整未来动作序列到 CVAE 编码器中，以实时动态算出当前测试任务所需的准确潜变量 $z$。
+      is_correct: false
+      misconception: |-
+        测试时根本不存在待执行的未来专家动作序列，也无法将其输入编码器；ACT 推理时通常直接将 $z$ 设为标准高斯先验的均值 $0$（确保确定性部署）。
+    - id: D
+      text: |-
+        KL 散度项 $\beta \, D_{\mathrm{KL}}\!\left(q_\phi(z \mid a_{t:t+k}, \bar{o}_t) \,\|\, \mathcal{N}(0, I)\right)$ 将后验分布约束到标准正态先验附近，使推理期固定取先验均值 $z = 0$ 时解码器依然落在已训分布内。
+      is_correct: true
+      rationale: |-
+        若无 KL 正则，编码器会把不同轨迹映射到任意分散的远点，导致推理期取 $z=0$ 成为严重的分布外输入；超参 $\beta$ 控制重构精度与潜空间规整度的权衡。
+    - id: E
+      text: |-
+        超参数 $\beta$ 越大越好；把 $\beta$ 设为 $10^4$ 可以让潜变量 $z$ 携带最丰富的人类轨迹细节信息，同时完全消除解码器的动作重构误差。
+      is_correct: false
+      misconception: |-
+        过大的 $\beta$ 会诱发严重的后验塌缩（Posterior Collapse），迫使 $q_\phi(z \mid \cdot) \to \mathcal{N}(0, I)$ 而使 $z$ 丢失全部风格区分信息，策略又退化回普通确定性回归。
+  explanation: |-
+    **ACT 中 CVAE 潜变量 $z$ 的作用与训练-推理不对称性**：
+    - 人类示范数据天然充满噪音与多模态差异（例如抓握角度、绕行方向、速度快慢各异）。若直接用 L1/MSE 拟合 $p(a_{t:t+k} \mid o_t)$，模型被迫对多种合法轨迹做平均，产生碰撞或抓空。
+    - ACT 引入潜变量 $z$ 建模当前演示片段的隐式“风格”（style variable），整体损失为：
+      $$\mathcal{L} = \mathcal{L}_{\mathrm{recon}}\!\left(a_{t:t+k},\, \hat{a}_{t:t+k}\right) + \beta \, D_{\mathrm{KL}}\!\left(q_\phi(z \mid a_{t:t+k}, q_t) \,\|\, \mathcal{N}(0, I)\right)$$
+      注意这里条件化输入仅包含本体关节角 $q_t$ 与动作块 $a_{t:t+k}$（不含图像），且**仅在训练期存在**。
+    - KL 项保证编码出的后验分布不会远离 $\mathcal{N}(0, I)$，因此**推理时无需编码器**，直接令 $z = 0$（先验均值）即可获得稳定、无偏的动作块输出。
+    - 超参 $\beta$ 需适中：太小则潜空间不规整（推理取 $z=0$ 容易落入空洞）；太大则触发 Posterior Collapse，使 $z$ 失效。
+  references:
+    - "Zhao et al., Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware (RSS 2023)"
+    - "Kingma & Welling, Auto-Encoding Variational Bayes (ICLR 2014)"
+  tags:
+    - ACT
+    - CVAE
+    - KL Divergence
+    - Posterior Collapse
+
+- id: emb_q30
+  domain_id: embodied_ai
+  primary_node_id: emb_act_chunking_cvae
+  secondary_node_ids:
+    - mc_tensor_broadcast_attention
+    - emb_sys12_async_control
+  type: code_debug
+  difficulty: 3
+  code_language: python
+  stem: |-
+    某工程师实现了 ACT 风格的时序集成（Temporal Ensembling）聚合函数，希望在当前时刻 `curr_t` 将历史各时刻发出的、仍覆盖 `curr_t` 的动作块预测做指数加权平均（越新的预测权重越高）。该代码在 `chunk_size=1` 的冒烟测试及常值动作序列测试中均正常通过；但在 `chunk_size=8` 的真实轨迹测试中，每当新动作块发出，机械臂都会立刻瞬移跳向数步之后的目标位姿，并随时间步推进出现逆序回扯。请找出唯一的代码 Bug：
+  code_snippet: |-
+    import math
+    import torch
+
+    def ensemble_step_action(
+        pred_history: list[tuple[int, torch.Tensor]],
+        curr_t: int,
+        chunk_size: int,
+        decay: float = 0.01,
+    ) -> torch.Tensor:
+        preds = []
+        weights = []
+        for issue_t, chunk in pred_history:
+            offset = curr_t - issue_t
+            if 0 <= offset < chunk_size:
+                preds.append(chunk[chunk_size - 1 - offset])
+                weights.append(math.exp(-decay * offset))
+        if not preds:
+            raise ValueError("No valid predictions for curr_t")
+        w = torch.tensor(weights, device=preds[0].device, dtype=preds[0].dtype)
+        w = w / w.sum()
+        stacked = torch.stack(preds, dim=0)
+        return (stacked * w.unsqueeze(-1)).sum(dim=0)
+  options:
+    - id: A
+      text: |-
+        第 14 行条件判断漏掉了边界等号，应该改为 `if 0 < offset <= chunk_size:`，因为新发出的动作块第 0 个元素实际上对应下一时刻而不是当前时刻 `curr_t`。
+      is_correct: false
+      misconception: |-
+        标准 Action Chunking 约定在时刻 `issue_t` 发出的动作块索引 0 对应 `issue_t` 本身（即 `offset == 0`），索引 `chunk_size - 1` 对应 `issue_t + chunk_size - 1`；改成 `<= chunk_size` 反而会引发越界访问。
+    - id: B
+      text: |-
+        第 15 行对动作块做了逆序索引 `chunk[chunk_size - 1 - offset]`，应改为 `chunk[offset]`；否则新预测会误取远期末端动作，而旧预测反而误取早期首步动作。
+      is_correct: true
+      rationale: |-
+        当 `chunk_size == 1` 时 `offset` 恒为 0，`chunk_size - 1 - offset` 恰好等于 `0` 从而掩盖缺陷；一旦 `chunk_size > 1`，新块（`offset=0`）竟取 `chunk[7]`，导致向未来瞬移并在后续步逆序回拉。
+    - id: C
+      text: |-
+        第 16 行指数衰减公式符号写反了，应改为 `math.exp(decay * offset)`，这样才能保证 `offset=0` 的最新动作预测获得最大权重，同时不会影响其他历史动作块的目标时刻对齐逻辑。
+      is_correct: false
+      misconception: |-
+        当 `decay > 0` 且 `offset >= 0` 时，`math.exp(-decay * offset)` 正是在 `offset = 0`（最新预测）取最大值 $1$，并随 `offset` 增大单调递减；改为正指数会让越陈旧的预测权重越大。
+    - id: D
+      text: |-
+        第 22 行广播维度错误，应该把 `w.unsqueeze(-1)` 改成 `w.unsqueeze(0)` 再与 `stacked` 相乘求和，否则权重矩阵会沿动作维度错位而非沿历史候选维度加权。
+      is_correct: false
+      misconception: |-
+        `stacked` 的形状为 `(N, action_dim)`，`w` 的形状为 `(N,)`，因此 `w.unsqueeze(-1)` 形状为 `(N, 1)`，恰好沿候选维度 `dim=0` 对每个动作维度独立加权；改成 `(1, N)` 反而会在 `N != action_dim` 时直接触发广播报错。
+  explanation: |-
+    **Temporal Ensembling 中的时间索引对齐 Bug**：
+    - 若时刻 `issue_t` 预测的动作块为 $\hat{a}_{\text{issue\_t} : \text{issue\_t} + k}$，则它在当前时刻 `curr_t` 对应的预测分量下标为：
+      $$\text{offset} = \text{curr\_t} - \text{issue\_t} \in [0, k - 1], \qquad \hat{a}_{\text{curr\_t}}^{(\text{issue\_t})} = \text{chunk}[\text{offset}]$$
+    - 题目代码误写为 `chunk[chunk_size - 1 - offset]`，结果是把每个动作块在时间轴上**整个倒放**：
+      - 最新发出的块（`offset = 0`，权重最高）反而读取了 `chunk[k - 1]`（$k-1$ 步之后的未来位姿）；
+      - 最老的块（`offset = k - 1`）反而读取了 `chunk[0]`（早已过去的旧位姿）。
+    - 在 `chunk_size = 1` 的单测里 `k - 1 - 0 = 0`，以及在常值动作序列里每个元素完全相同，这个 Bug 都会彻底隐身。编写时序缓冲区单测时，务必使用**严格单调递增的时间斜坡序列**（如 `chunk[i] = issue_t + i`）来验证对齐后每个输出都精确等于 `curr_t`！
+  references:
+    - "Zhao et al., Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware (RSS 2023)"
+  tags:
+    - Temporal Ensembling
+    - ACT
+    - Index Alignment
+
+- id: emb_q31
+  domain_id: embodied_ai
+  primary_node_id: emb_diffusion_flow_policy
+  secondary_node_ids:
+    - gw_ddpm_score
+    - emb_bc_dagger_shift
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    桌面操作任务中，机械臂需要绕过位于中间的障碍物到达后方目标，演示数据中一半轨迹从左侧绕行、另一半轨迹从右侧绕行。如果直接使用确定性 MLP 策略配合 MSE 损失进行拟合，推理时机械臂最可能出现什么行为，原因是什么？
+  options:
+    - id: A
+      text: |-
+        机械臂会随机在左侧绕行和右侧绕行两条完整轨迹之间以 $50\% / 50\%$ 的概率独立切换，并且因为 MSE 损失天然偏好光滑路径，每条采样的轨迹都能以连续曲率稳定避开中央障碍物。
+      is_correct: false
+      misconception: |-
+        确定性 MLP 输出的是单一确定的动作向量，本身不具备从双峰分布中随机抽样的能力，因此不会等概率在左右两支完整轨迹间切换。
+    - id: B
+      text: |-
+        机械臂会优先选择训练集中时间戳更靠后的那一侧绕行，因为 MSE 损失天然对后出现的样本赋予指数级更高的梯度权重，从而自动消除另一侧的竞争模式。
+      is_correct: false
+      misconception: |-
+        在标准的打乱 mini-batch 训练下，MSE 对所有样本一视同仁，并不会仅凭采样顺序消除另一半合法模式。
+    - id: C
+      text: |-
+        机械臂会先沿着左侧轨迹走一半，再瞬间瞬移切换至右侧轨迹终点，因为神经网络在全连接层中隐式维护了一张离散的图搜索最短路表来规划绕行路径。
+      is_correct: false
+      misconception: |-
+        普通 MLP 仅做连续函数回归，并不维护离散图搜索表，更不会在物理空间发生瞬移切换；它崩溃于对两个相反方向动作的均值折中。
+    - id: D
+      text: |-
+        机械臂会直线冲向障碍物中央发生碰撞，因为最小化 MSE 的最优解是条件期望 $\mathbb{E}[a \mid o]$，正好把左绕与右绕两个相反方向的动作平均到障碍区域。
+      is_correct: true
+      rationale: |-
+        左绕 $(-\Delta x, \Delta y)$ 与右绕 $(+\Delta x, \Delta y)$ 的条件期望是 $(0, \Delta y)$，该均值在几何上正处于中央障碍物内部，属于典型的多峰平均崩溃。
+  explanation: |-
+    **多模态轨迹下的均值塌缩（Mode Averaging）机理**：
+    - 对于任意输入观测 $o$，最小化期望平方误差 $\mathbb{E}_{a \sim p(\cdot \mid o)}[\|f_\theta(o) - a\|_2^2]$ 的全局最优解析解是**条件期望**：
+      $$f^*(o) = \mathbb{E}[a \mid o]$$
+    - 当真实动作分布是单峰高斯时，均值接近高概率中心；但当任务存在多条同样合法的离散分支（左绕/右绕、抓杯把/抓杯口）时，**双峰的均值往往落在低概率甚至物理碰撞区域**。
+    - **Diffusion Policy / Flow Policy** 的核心优势在于：它们不直接回归单一点估计，而是建模整个条件动作分布 $p(a_{t:t+T_p} \mid o_t)$ 的分数函数或速度场，通过迭代去噪/积分采样出**某一个具体且合法的模式**（要么坚定左绕，要么坚定右绕），从根本上消除了平均撞墙问题。
+  references:
+    - "Chi et al., Diffusion Policy: Visuomotor Policy Learning via Action Diffusion (RSS 2023)"
+  tags:
+    - Diffusion Policy
+    - Multimodality
+    - Mode Averaging
+
+- id: emb_q32
+  domain_id: embodied_ai
+  primary_node_id: emb_diffusion_flow_policy
+  secondary_node_ids:
+    - emb_act_chunking_cvae
+    - emb_sys12_async_control
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    在 Diffusion Policy 的滚动时域控制（Receding Horizon Control）中，常设置观测历史长度 $T_o$、动作预测长度 $T_p = 16$ 和实际执行长度 $T_a = 8$（即每次预测 16 步动作，只执行前 8 步后重新观测并去噪规划）。相比于设 $T_a = 16$ 或 $T_a = 1$，选择居中的 $T_a = 8$ 主要是在哪两个指标之间做折中？
+  options:
+    - id: A
+      text: |-
+        在轨迹的**时序连贯性与多峰模式一致性**（避免每步重新采样在左/右分支间抖动、降低推理开销）和**对环境突发扰动的闭环响应能力**（及时重规划修正偏差）之间做折中。
+      is_correct: true
+      rationale: |-
+        $T_a$ 越大越省算力且动作连贯、不易来回切换模式，但闭环反馈滞后；$T_a = 1$ 反应最快，却容易在高频重采样中频繁跳变且推理算力负担极大。
+    - id: B
+      text: |-
+        在**视觉编码器的显存占用大小**（$T_a$ 越大需要的图像分辨率越低）和**机械臂关节电机最大峰值力矩**（$T_a$ 越小电机能输出的物理力矩上限越高）之间做折中。
+      is_correct: false
+      misconception: |-
+        $T_a$ 仅仅控制每次生成动作块后截取执行多少步，既不会改变视觉编码器输入分辨率，也不会改变底层关节电机的物理力矩上限。
+    - id: C
+      text: |-
+        在**离线训练集样本容量上限**（$T_a = 16$ 可将数据集自动扩充 16 倍）和**扩散模型前向加噪步数 $K$**（$T_a = 1$ 时无需任何反向去噪采样步骤）之间做折中。
+      is_correct: false
+      misconception: |-
+        执行长度 $T_a$ 是推理期控制循环参数，不改变离线数据集样本总量，也不决定是否需要反向去噪；即使 $T_a = 1$ 依然需要完整执行去噪推理。
+    - id: D
+      text: |-
+        在**三维旋转表征的连续性**（只有 $T_a = 8$ 时四元数才不会出现双覆盖反号）和**控制器绝对精度**（$T_a$ 越大底层 PD 稳态位置误差必然严格单调趋近于零）之间做折中。
+      is_correct: false
+      misconception: |-
+        四元数双覆盖与底层 PD 稳态误差分别属于旋转拓扑表示和伺服控制增益范畴，与滚动时域截取长度 $T_a$ 没有这种绑定关系。
+  explanation: |-
+    **Receding Horizon Control 中 $(T_o, T_p, T_a)$ 的核心作用**：
+    - **$T_o$（Observation Horizon）**：输入最近 $T_o$ 帧观测以提供速度/接触等部分可观状态信息。
+    - **$T_p$（Prediction Horizon）**：扩散模型一次联合去噪生成未来 $T_p$ 步动作块，让模型在长一点的窗口内优化轨迹平滑度与意图连贯性（如 `Tp = 16`）。
+    - **$T_a$（Action Execution Horizon）**：实际送给机器人执行的前 $T_a$ 步动作，之后丢弃剩余 $T_p - T_a$ 步并重新观测与规划。
+    - **折中关系**：
+      - $T_a$ 过小（如 `1`）：每步都要重新跑扩散去噪，推理延迟负担重，且多峰任务中容易一步选左、下一步选右产生抖动（Idle/Mode switching jitter）。
+      - $T_a$ 过大（如 `16`）：相当于长时间开环盲执行，一旦物体滑落、桌面位移或受外力碰撞，无法及时纠偏，且块尾动作通常受累积不确定性影响质量下降。
+      - 经验上取 $T_a \approx T_p / 2$（如 $T_p = 16, T_a = 8$）常能同时兼顾**连贯平滑、低推理频率和及时闭环修正**。
+  references:
+    - "Chi et al., Diffusion Policy: Visuomotor Policy Learning via Action Diffusion (RSS 2023)"
+  tags:
+    - Receding Horizon
+    - Diffusion Policy
+    - Action Horizon
+
+- id: emb_q33
+  domain_id: embodied_ai
+  primary_node_id: emb_diffusion_flow_policy
+  secondary_node_ids:
+    - gw_sampling_prediction
+    - ml_training_debugging
+  type: scenario_diagnosis
+  difficulty: 3
+  stem: |-
+    某研究团队刚把训练好的 Diffusion Policy（DDPM，训练加噪步数 $K=100$，使用 `[-1, 1]` Min-Max 归一化）部署到真机上。为了压低控制延迟，工程师将推理期去噪步数强行砍到 3 步（仍沿用原始 DDPM 随机采样器而非 DDIM/一致性蒸馏），同时发现新采集的夹爪通道忘了按训练集 `min/max` 反归一化就发给了机器人，但机械臂末端位姿通道却做了反归一化。部署后真机最可能呈现哪组典型异常现象？
+  options:
+    - id: A
+      text: |-
+        机械臂运动比专家演示更平滑缓慢、完全无高频抖动，且夹爪在任何物体上方都能自动根据视觉反馈精确张合到毫米级正确开度，仅总任务耗时略微增加。
+      is_correct: false
+      misconception: |-
+        只用 3 步原始 DDPM 采样会严重欠去噪、残留大量随机高斯噪声导致剧烈抖动；夹爪未反归一化则会把 `[-1, 1]` 直接当成物理开度指令，绝不可能精准开合。
+    - id: B
+      text: |-
+        模型在前向推理时立刻触发 PyTorch 张量维度不匹配崩溃，因为 DDPM 采样器在代码层面强制要求推理步数必须严格等于训练时的 $K=100$。
+      is_correct: false
+      misconception: |-
+        改变迭代去噪步数只是调整循环次数或时间步列表，并不会改变网络输入/输出张量的形状；其后果是生成分布质量严重退化而非维度报错。
+    - id: C
+      text: |-
+        末端位姿轨迹叠加显著高频噪声与随机抖动（未去噪干净的高斯残差导致），同时夹爪始终卡在极小开度或异常行程附近无法正常张开/闭合到位。
+      is_correct: true
+      rationale: |-
+        原始 DDPM 在 3 步下步长过大、噪声远未消去，直接导致位姿动作剧烈抖动；而夹爪通道缺少反归一化，模型输出的 `[-1, 1]` 被直接解释为物理单位（如米或弧度），完全错位。
+    - id: D
+      text: |-
+        末端位姿通道会自动吸收夹爪通道缺失反归一化所带来的尺度偏差，因此只要把末端动作执行长度 $T_a$ 从 8 调高到 16，抖动和夹爪失灵都会自动消失。
+      is_correct: false
+      misconception: |-
+        末端位姿与夹爪是相互独立的动作通道，增大开环执行长度 $T_a$ 只会减少重规划次数，不可能修复未去噪噪声残差或夹爪缺失反归一化的物理尺度错误。
+  explanation: |-
+    **Diffusion/Flow Policy 部署期最常见的两类“低级却致命”的工程退化**：
+    1. **去噪步数与采样器不匹配**：原始 DDPM 采样假设每一步噪声增量很小，适合 $K \approx 50\text{--}100$ 步；若未经蒸馏或未切换至 DDIM / DPM-Solver / Flow Matching ODE 采样器而强行缩到 3 步，每步注入的随机噪声与粗糙离散化误差会导致输出动作块带有明显高频抖动，甚至偏移到工作空间外。
+    2. **动作统计量（Normalization / Unnormalization）不一致**：Diffusion Policy 对输入噪声 $\mathcal{N}(0, I)$ 极度敏感，通常要求所有动作通道统一缩放到 `[-1, 1]`（或零均值单位方差）。训练与推理必须严格共用**完全同一份 `stats.json`（min/max 或 mean/std）**。一旦漏了某一通道（如夹爪 `0..0.08m` 或 `0..1000` 脉冲）的反归一化，机器人收到的物理指令会差出几个数量级，表现为全程死锁、微动或瞬间限位报警。
+  references:
+    - "Chi et al., Diffusion Policy: Visuomotor Policy Learning via Action Diffusion (RSS 2023)"
+    - "Song et al., Denoising Diffusion Implicit Models (ICLR 2021)"
+  tags:
+    - Diffusion Policy
+    - Action Normalization
+    - DDPM vs DDIM
+
+- id: emb_q34
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_token_arch
+  secondary_node_ids:
+    - llm_vlm_agents
+    - emb_action_observation_spaces
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在 RT-2 与 OpenVLA 等早期离散动作 Vision-Language-Action（VLA）模型中，视觉观测、语言指令和机器人连续动作通常是怎样接入同一个自回归 VLM 骨干网络并输出控制的？
+  options:
+    - id: A
+      text: |-
+        将图像 patch 特征与指令 token 拼接作为前缀，把各连续动作维离散化为若干 bin 并映射至词表 token ID，由自回归头逐维预测。
+      is_correct: true
+      rationale: |-
+        通过将连续动作量化为例如 256 个离散 bin 并复用 VLM 末段少用词表 token，模型直接沿用标准 Next-Token Cross-Entropy 损失训练并统一视觉-语言-动作接口。
+    - id: B
+      text: |-
+        完全舍弃语言指令输入，仅把机械臂每一帧关节角编码为 JPEG 像素图拼到相机画面右下角，再由纯卷积分类网络一次性预测未来十秒的整条连续力矩曲线。
+      is_correct: false
+      misconception: |-
+        VLA 的核心定义正是融合视觉与自然语言指令（Vision-Language）来输出动作（Action），并不会舍弃语言输入或把关节角塞进 JPEG 图片。
+    - id: C
+      text: |-
+        在每个动作预测步直接让 VLM 的词表逐字符输出十进制浮点字符串（如 `"0.0124"`），然后利用正则表达式解析字符并经由标准 L2 损失直接反向传播到分词器嵌入矩阵中。
+      is_correct: false
+      misconception: |-
+        直接输出十进制数字字符串不仅词长不稳定、解码极慢，且字符离散采样不可微（无法直接回传 L2 梯度）；RT-2 / OpenVLA 用的是固定数量的离散动作 bin token。
+    - id: D
+      text: |-
+        将 256 维动作向量直接替换掉 VLM 的全部语言词表嵌入权重，使模型在训练后彻底丧失理解新语言指令和泛化到未见过物体名称的能力。
+      is_correct: false
+      misconception: |-
+        OpenVLA 仅借用词表中最不常用的 256 个 token（或新增少量专用 token）来表示动作 bin，保留绝大部分语言语义词表，以继承预训练 VLM 的泛化能力。
+  explanation: |-
+    **离散动作 VLA（RT-2 / OpenVLA）的经典架构设计**：
+    - **输入侧**：视觉编码器（如 SigLIP + DINOv2 或 ViT）将相机图像编码为视觉 token，经投影器对齐后与文本指令 token 拼接送入预训练 LLM/VLM 骨干。
+    - **动作离散化**：把每个连续动作维度（如 7-DoF 的 $\Delta x, \Delta y, \Delta z, \Delta r, \Delta p, \Delta y, \text{gripper}$）在数据集区间内划分为 $B$ 个离散 bin（OpenVLA 通常取 256 个，采用 1%–99% 分位数抗离群点），并将每个 bin 对应到一个专用/低频复用 token。
+    - **训练与解码**：直接使用标准自回归交叉熵损失 $\mathcal{L}_{\mathrm{CE}}$，推理时依次自回归生成这 7 个动作 token 并反量化回连续空间。
+    - **局限**：① 量化损失导致极精细操作精度受限；② 当拓展到多步 Action Chunk（如 $k=50$）时，自回归解码 token 数暴涨至 $50 \times D$，推理延迟难以满足高频控制——这正是后续 **FAST** 与 **$\pi_0$** 着力解决的核心瓶颈。
+  references:
+    - "Brohan et al., RT-2: Vision-Language-Action Models Transfer Web Knowledge to Robotic Control (CoRL 2023)"
+    - "Kim et al., OpenVLA: An Open-Source Vision-Language-Action Model (CoRL 2024)"
+  tags:
+    - RT-2
+    - OpenVLA
+    - Action Tokenization
+
+- id: emb_q35
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_token_arch
+  secondary_node_ids:
+    - emb_act_chunking_cvae
+    - inf_edge_embodied_deploy
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    当自回归 VLA 需要预测高频（如 50Hz）长窗口动作块（Action Chunk）时，逐维逐时间步做朴素 bin 量化会产生极长的动作 token 序列并严重拖慢解码。FAST（Frequency-space Action Sequence Tokenization）采用 DCT 频域变换加 BPE 压缩动作序列，其核心数学与物理直觉是什么？
+  options:
+    - id: A
+      text: |-
+        连续物理控制轨迹在时域上相邻采样点高度不相关、近似纯白噪声，因此经 DCT 变换后几乎所有低频与高频分量都等于零，只需保留最末一个脉冲系数即可在 50Hz 下无损还原动作。
+      is_correct: false
+      misconception: |-
+        物理运动受惯性与电机带宽限制，时域上**高度平滑相关**而非白噪声；DCT 的能量恰恰高度集中在**低频分量**而非最末的高频脉冲系数上。
+    - id: B
+      text: |-
+        DCT 变换会把非马尔可夫的多峰动作分布直接变成单一确定性高斯分布，从而允许模型完全不需要任何 VLM 视觉或语言输入即可盲执行高频灵巧操作。
+      is_correct: false
+      misconception: |-
+        DCT 是线性可逆正交变换，用于提高序列表示紧凑度与压缩率，并不会把任务变成不需要视觉/语言条件的开环盲控。
+    - id: C
+      text: |-
+        连续动作序列平滑且时间高度相关，DCT 将主要能量集中到少数低频系数并使高频接近零，量化后配合 BPE 能显著缩短动作 token 长度并加速解码。
+      is_correct: true
+      rationale: |-
+        平滑轨迹在频域具有强稀疏性，量化后的大量零系数和常见低频组合被 BPE 高效合并，从而在保持高保真度的同时将动作 token 数压缩数倍。
+    - id: D
+      text: |-
+        DCT 的作用是把所有动作维度的物理单位强制转成欧拉角并按 1Hz 降采样，彻底放弃对 50Hz 高频插拔微调动作的表达能力以换取模型参数量减半。
+      is_correct: false
+      misconception: |-
+        FAST 的设计目标恰好是为了**更好支持高频（如 50Hz）灵巧任务**而非降采样到 1Hz；它也不会把平移和夹爪转成欧拉角。
+  explanation: |-
+    **FAST 动作分词器的压缩机理**：
+    - 朴素逐时间步分箱（per-timestep binning）在高频控制下面临致命矛盾：相邻两步 $a_t$ 与 $a_{t+1}$ 高度冗余，但模型仍必须消耗同样多 token 逐个自回归预测，既拖慢推理速度，又让跨步 Cross-Entropy 梯度被“复制上一步”这种平庸模式稀释。
+    - **FAST 流水线**：
+      1. 对归一化后的动作块矩阵 $A \in \mathbb{R}^{H \times D}$ 按时间轴做 **离散余弦变换（DCT）**，把平滑轨迹转化为频域系数；
+      2. 对系数做标量缩放与四舍五入量化（大部分高频噪声分量落为 $0$）；
+      3. 展平后通过 **BPE（Byte Pair Encoding）** 合并高频重复出现的零值游程与常见运动基元。
+    - 结果：在高频灵巧任务上，token 数量可大幅缩减（典型约 $3\times$–$10\times$），既保留高频动态特征又显著降低自回归 VLA 的训练与推理开销。
+  references:
+    - "Pertsch et al., FAST: Efficient Action Tokenization for Vision-Language-Action Models (2025)"
+  tags:
+    - FAST Tokenizer
+    - DCT
+    - Action Compression
+    - VLA
+
+- id: emb_q36
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_token_arch
+  secondary_node_ids:
+    - mc_tensor_broadcast_attention
+    - gw_flow_matching
+  type: code_debug
+  difficulty: 4
+  code_language: python
+  stem: |-
+    某团队按 $\pi_0$ 的混合架构实现前缀 VLM（图像+语言）、机器人状态 token 以及 Flow Matching 动作块之间的块因果注意力掩码（block-causal mask）。实验输入中 `n_prefix >= 1, n_state >= 1, n_action >= 1` 且 `pad_mask` 全为 `True`。函数单测在 `n_state=0, n_action=0` 的纯前缀场景下完全通过；但在完整训练中，Flow Matching 损失下降到某个非零平台后停滞不前，且真机评测时机器人似乎完全无视相机画面与语言指令，无论目标放在哪里都重复执行几乎相同的盲动作。请找出唯一的代码 Bug：
+  code_snippet: |-
+    import torch
+
+    def build_pi0_attn_mask(
+        pad_mask: torch.Tensor,
+        n_prefix: int,
+        n_state: int,
+        n_action: int,
+    ) -> torch.Tensor:
+        """
+        Returns bool mask (B, T, T) where mask[b, q, k] is True
+        when query q is allowed to attend to key k.
+        Layout: [prefix (img+lang), state, actions].
+        """
+        bsz, total = pad_mask.shape
+        assert total == n_prefix + n_state + n_action
+        ar_mask = torch.zeros((bsz, total), dtype=torch.long, device=pad_mask.device)
+        ar_mask[:, n_prefix] = 1
+        ar_mask[:, n_prefix + n_state] = 1
+        cumsum = torch.cumsum(ar_mask, dim=1)
+        block_mask = cumsum[:, :, None] <= cumsum[:, None, :]
+        pad_2d = pad_mask[:, :, None] & pad_mask[:, None, :]
+        return block_mask & pad_2d
+  options:
+    - id: A
+      text: |-
+        第 17–18 行的 `ar_mask` 赋值完全多余，应该保持 `ar_mask` 全为 `0`，因为 $\pi_0$ 中所有 prefix、state 与 action token 在训练期间应当互相全双向可见。
+      is_correct: false
+      misconception: |-
+        若全双向可见，前缀 VLM 的隐藏状态会直接偷看并依赖含噪动作 token，不仅破坏推理时前缀 KV Cache 复用，还会使视觉-语言表征与动作专家耦合退化。
+    - id: B
+      text: |-
+        第 21 行 `pad_2d` 应该改为逻辑或 `pad_mask[:, :, None] | pad_mask[:, None, :]`，否则有效 token 之间会因为缺少 `|` 掩码连接而无法彼此传递信息。
+      is_correct: false
+      misconception: |-
+        题目已说明实验中 `pad_mask` 全为 `True`，`pad_2d` 同样全为 `True`；即使有 padding，也必须用 `&` 禁止有效 query 访问 padding key，用 `|` 会让注意力泄漏进 padding 位置。
+    - id: C
+      text: |-
+        第 19 行 `torch.cumsum` 应该改为沿批量维度 `dim=0` 累加，因为块因果约束需要按 batch 内的样本先后顺序切分前缀、状态与动作块。
+      is_correct: false
+      misconception: |-
+        每个样本在 batch 内是相互独立的，前缀/状态/动作是在序列长度维度 `dim=1` 上拼接的；沿 `dim=0` 累加会彻底混淆不同样本。
+    - id: D
+      text: |-
+        第 20 行不等式广播方向写反了，应改为 `cumsum[:, None, :] <= cumsum[:, :, None]`；当前写法让动作 token 无法看到前缀与状态，反而让前缀偷看到了动作 token。
+      is_correct: true
+      rationale: |-
+        `cumsum[:, :, None]` 对应 query `q`，`cumsum[:, None, :]` 对应 key `k`。允许 `q` 关注 `k` 的条件应是 `cumsum[k] <= cumsum[q]`；写反后动作块 (`cumsum=2`) 只能看自身，完全盲于视觉、语言和状态。
+  explanation: |-
+    **$\pi_0$ 块因果掩码（Block-Causal Attention Mask）广播转置 Bug**：
+    在约定 `mask[b, q, k] = True` 表示 **query `q` 可以 attend 到 key `k`** 的前提下，序列各段的 `cumsum` 分别为：
+    - Prefix（图像+语言）：`0`
+    - State：`1`
+    - Actions（带噪动作块）：`2`
+
+    正确的访问关系必须满足 $\text{cumsum}[k] \le \text{cumsum}[q]$（后段可见前段，前段不可见后段，同段双向互见）：
+    - `cumsum[:, None, :]` 形状为 `(B, 1, T)`，沿 `k` 轴展开；
+    - `cumsum[:, :, None]` 形状为 `(B, T, 1)`，沿 `q` 轴展开。
+
+    因此正确写法是：
+    ```python
+    block_mask = cumsum[:, None, :] <= cumsum[:, :, None]
+    ```
+    题目代码写反成 `cumsum[:, :, None] <= cumsum[:, None, :]`，等价于 $\text{cumsum}[q] \le \text{cumsum}[k]$：
+    - **Action（2）** 只能看 `k >= 2`（即自己），**完全看不到视觉、语言和机器人状态**，于是 Flow Matching 只能拟合无条件的平均动作分布，loss 降到非零平台后停滞，真机表现为“盲动作”；
+    - **Prefix（0）** 反而能看到 `k >= 0`（含带噪动作），同时破坏前缀表征与 KV Cache 解耦；
+    - 而在纯前缀单测里所有 `cumsum` 全为 `0`，该转置 Bug 完全不会触发！
+  references:
+    - "Black et al., pi0: A Vision-Language-Action Flow Model for General Robot Control (2024)"
+  tags:
+    - pi0
+    - Attention Mask
+    - Block-Causal
+    - Action Expert
+
+- id: emb_q37
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_finetune_grounding
+  secondary_node_ids:
+    - emb_action_observation_spaces
+    - emb_frames_se3
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    将基于 Franka 7-DoF 单臂数据预训练的 VLA 模型直接迁移到实验室自研 6-DoF 机械臂或双臂本体上做微调时，最基础的“跨本体动作空间失配（Cross-Embodiment Action Space Mismatch）”问题通常包括哪一类现象？
+  options:
+    - id: A
+      text: |-
+        不同机械臂的 GPU 显存地址宽度不同，导致预训练视觉编码器的 `Conv2d` 权重在跨本体加载时必然发生浮点数符号翻转。
+      is_correct: false
+      misconception: |-
+        GPU 显存与机器人本体型号毫无关系，视觉编码器的卷积权重不会因为更换机械臂硬件而产生浮点数符号翻转。
+    - id: B
+      text: |-
+        不同本体的关节自由度、末端控制坐标系、动作量纲（增量位姿 vs 绝对关节角）以及夹爪开合行程/统计分布各不相同，直接沿用旧输出映射与归一化参数会导致动作物理含义错位。
+      is_correct: true
+      rationale: |-
+        动作向量的维度、坐标语义（如基坐标系 vs 末端系）与数值范围随本体显著变化，因此跨本体迁移必须重新对齐动作语义、补零/映射通道并使用新本体的归一化统计量。
+    - id: C
+      text: |-
+        只要自然语言指令仍使用英文编写，预训练模型的任意动作输出维度都会自动依据底层物理引擎内置的单位换算器完成新旧本体运动学对齐，因此完全无需重新统计归一化区间或修改通道映射。
+      is_correct: false
+      misconception: |-
+        语言指令编码并不能替代机器人运动学标定与动作归一化；如果不做动作空间对齐与重归一化，同样的模型输出在新本体上会产生截然不同的位移甚至碰撞。
+    - id: D
+      text: |-
+        跨本体失配只会在相机帧率高于 120Hz 时出现，因为低帧率相机不会受到机械臂连杆长度差异与工作空间尺度差异的影响。
+      is_correct: false
+      misconception: |-
+        连杆长度、自由度、坐标系定义和夹爪行程差异是静态几何与控制接口失配，在任意相机帧率下都会直接存在。
+  explanation: |-
+    **跨本体（Cross-Embodiment）动作空间对齐的核心要点**：
+    1. **自由度与结构差异**：如 6-DoF vs 7-DoF 单臂 vs 14-DoF 双臂，以及不同夹爪/灵巧手通道定义。
+    2. **控制模式与坐标系差异**：增量末端位姿（$\Delta \text{EEF}$）与绝对关节角（$q_{\text{target}}$）的物理意义完全不同，基坐标系朝向（前 X 左 Y 上 Z vs 其他约定）也必须统一或显式区分。
+    3. **统计分布与量纲差异**：即使同样是末端增量，高速大臂展与微小型桌面臂的动作 `mean/std` 或 `q01/q99` 分位区间相差巨大。
+    - 工程上常见做法包括：在统一的末端笛卡尔控制接口下做重归一化（unnorm key）、在动作空间补零对齐至最大维度并加 embodiment mask，或对动作头做局部重置/LoRA 适配微调。
+  references:
+    - "Open X-Embodiment Collaboration, Open X-Embodiment: Robotic Learning Datasets and RT-X Models (ICRA 2024)"
+    - "Kim et al., OpenVLA: An Open-Source Vision-Language-Action Model (CoRL 2024)"
+  tags:
+    - Cross-Embodiment
+    - Action Space
+    - VLA Finetune
+
+- id: emb_q38
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_finetune_grounding
+  secondary_node_ids:
+    - llm_sft_mechanics
+    - mc_linalg_svd
+  type: multi_choice
+  difficulty: 2
+  stem: |-
+    在只有少量（如 50–200 条）真机微调演示数据时，对数十亿参数的预训练 VLA 模型进行微调，经常需要权衡“全参微调 vs LoRA”以及“冻结 vs 解冻视觉编码器”。下列哪些经验判断与工程做法是合理的？（多选）
+  options:
+    - id: A
+      text: |-
+        当目标任务与预训练场景视觉分布相近且演示极少时，使用 LoRA 微调注意力与动作投影层往往比全参微调更能保留预训练语言语义并降低过拟合与灾难性遗忘。
+      is_correct: true
+      rationale: |-
+        LoRA 将参数更新限制在低秩子空间内，既大幅降低显存与算力开销，又能起到隐式正则化作用，保护开放词表指令理解能力。
+    - id: B
+      text: |-
+        为了获得最佳泛化效果，无论演示数据只有 30 条还是 10 万条，都应当始终把视觉编码器的学习率设为 LLM 骨干学习率的 100 倍并做全参数无约束更新。
+      is_correct: false
+      misconception: |-
+        小数据下用极大视觉学习率全参更新编码器会迅速破坏预训练视觉-语言对齐特征，使模型死记硬背实验室背景纹理，泛化到新物体/新光照时严重退化。
+    - id: C
+      text: |-
+        若下游任务涉及预训练视觉分布中极其稀缺的新视角、精细工业零件纹理或腕部微距相机，适度解冻视觉编码器（配合较小学习率）或结合 LoRA 往往能显著提升表征区分度。
+      is_correct: true
+      rationale: |-
+        强域偏移或精细视觉几何辨别需求下，完全冻结视觉骨干可能成为表征瓶颈；采用分层小学习率（如比动作头小一个量级）渐进适应是常见折中。
+    - id: D
+      text: |-
+        采用 LoRA 微调后模型在推理时无法将低秩权重合并回基础矩阵，因此即使在单卡部署时也会使 VLA 的前向推理延迟永久翻倍。
+      is_correct: false
+      misconception: |-
+        标准线性层 LoRA（$W + \frac{\alpha}{r}BA$）在推理部署前可直接合并为单个权重矩阵 $W'$，不会带来任何额外的推理时矩阵乘法延迟。
+    - id: E
+      text: |-
+        若将完全未做语言多样化标注的单一任务固定句式用于全参长周期微调，模型容易丢失对同义指令或未见干扰物的语义接地能力，即使训练损失持续接近零。
+      is_correct: true
+      rationale: |-
+        狭窄数据配合过高更新自由度会诱发“无视指令、背诵固定视觉-动作快捷方式”的过拟合现象，需通过指令改写增强、正则化或限制可训参数来缓解。
+  explanation: |-
+    **小数据 VLA 微调的核心权衡**：
+    - **全参微调 vs LoRA**：在数百条级别的真机数据上，7B 参数 VLA 的全参微调极易过拟合特定背景光影与固定指令句式，导致开放世界泛化崩塌；LoRA（通常加在注意力 `q/k/v/o`、FFN 及动作头相关线性层，并在推理前合并权重零开销部署）在记忆容量、显存与语义保留之间往往取得更稳的平衡。
+    - **冻结 vs 解冻视觉编码器**：
+      - 当相机视角、光照、物体材质接近预训练域时，冻结或极小学习率微调视觉编码器能守住开放词汇与空间对齐特征；
+      - 当存在显著视觉域差（例如高精度腕部微距插拔、透明/反光工业件、鱼眼相机）时，冻结会导致特征区分度不足，宜用小学习率解冻视觉骨干（或使用视觉 LoRA）。
+    - 始终建议用**分布外验证集**（新位置、干扰物、改写指令）而非仅看训练损失来决定微调步数与是否解冻。
+  references:
+    - "Hu et al., LoRA: Low-Rank Adaptation of Large Language Models (ICLR 2022)"
+    - "Kim et al., OpenVLA: An Open-Source Vision-Language-Action Model (CoRL 2024)"
+  tags:
+    - LoRA
+    - Vision Encoder
+    - VLA Finetune
+    - Catastrophic Forgetting
+
+- id: emb_q39
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_finetune_grounding
+  secondary_node_ids:
+    - emb_3d_spatial_perception
+    - emb_frames_se3
+  type: scenario_diagnosis
+  difficulty: 4
+  stem: |-
+    某团队微调了一个仅使用单目固定第三人称 RGB 图像的 VLA 模型来执行“把蓝色积木放进右侧碗里”。在训练时的原相机机位下成功率为 90%；但在新评测中仅将第三人称相机整体向右平移了 15 cm 并略微偏转俯仰角（桌面物体物理位置与语言指令均不变，也没有重新标定外参），模型便频繁去抓桌面上错误的红色积木，或把积木丢在碗的左侧空桌面上，出现典型的空间指代幻觉。最可能的原因与最对症的缓解思路是？
+  options:
+    - id: A
+      text: |-
+        语言指令中的颜色形容词在 VLM 词表中缺少嵌入向量，因此应删除语言分支，改为固定编号的独热任务 ID 以杜绝一切相机视角变化带来的影响。
+      is_correct: false
+      misconception: |-
+        原机位下 90% 成功率表明模型已能区分任务颜色指令；删除语言分支反而丧失语义泛化能力，且完全无助于解决单目机位外参偏移引起的 2D-to-3D 几何错位。
+    - id: B
+      text: |-
+        这是由于 Action Chunking 的动作执行步长太长所引发的，只要把动作块大小从 16 减小到 1 并增大推理期随机采样温度，模型就能在新视角下自动恢复精确的三维定位。
+      is_correct: false
+      misconception: |-
+        缩短动作块和提高采样温度无法补足丢失的相机外参几何信息，反而会引入更多抖动与随机误差，不能消除视角偏移带来的空间错位。
+    - id: C
+      text: |-
+        原因必然是新机位使图像中蓝色积木发生了色相空间彻底反转成红色；只要在推理期给 RGB 图像统一乘以固定常数亮度系数就能完全恢复空间深度接地精度。
+      is_correct: false
+      misconception: |-
+        刚体平移 15 cm 和微调俯仰角不会把蓝色物理色相变成红色，而是改变了物体在 2D 像素平面上的投影位置与相对左右关系；亮度乘法无法纠正投影几何偏移。
+    - id: D
+      text: |-
+        单机位数据让模型把 2D 像素位置直接快捷记忆成固定基坐标系动作，新机位打破了隐含外参映射并诱发错误接地；引入多视角/腕部相机、外参随机化增强或显式 3D 空间表征可显著缓解。
+      is_correct: true
+      rationale: |-
+        无显式相机几何条件下，固定机位数据会让 VLA 学到脆弱的像素坐标→机器人位移快捷映射；加入腕部闭环视角、视角多样化或显式 3D 点云/深度+外参对齐才能真正建立空间接地。
+  explanation: |-
+    **单目固定机位下的“空间接地幻觉”与快捷映射（Shortcut Learning）**：
+    - 当全部微调数据都采集自**单一固定相机外参**时，网络根本不需要理解真正的三维几何与跨视角坐标变换，它只需把“目标在画面第 $(u, v)$ 像素处”死记硬背成“向机械臂基系 $(x, y, z)$ 移动”。
+    - 一旦相机发生哪怕 15 cm 平移与俯仰偏转，同样的物理物体投影到全新的像素坐标，且原本“看起来更靠右”的物体可能交换遮挡关系；同时训练分布中缺少该视角，语言-视觉注意力权重也可能漂移到干扰物体（如红色积木），最终导致**抓错对象**和**放偏落点**。
+    - **对症解法**：
+      1. **多视角与腕部相机（Wrist Camera）**：腕部第一视角提供了随末端移动的局部相对几何闭环反馈，对第三人称外参扰动极度鲁棒；
+      2. **视角/外参随机化数据采集**（含仿真渲染多视角预训练或真机微小机位扰动）；
+      3. **显式 3D 接地**：结合标定外参 + 深度点云/体素，或输出与像素投影强对齐的 Keypoint/Affordance 中间表示后再由运动学求解至机器人坐标系。
+  references:
+    - "Goyal et al., RVT: Robotic View Transformer for 3D Object Manipulation (CoRL 2023)"
+    - "Brohan et al., RT-2: Vision-Language-Action Models Transfer Web Knowledge to Robotic Control (CoRL 2023)"
+  tags:
+    - Spatial Grounding
+    - Camera Viewpoint
+    - Shortcut Learning
+    - VLA
+
+- id: emb_q40
+  domain_id: embodied_ai
+  primary_node_id: emb_sys12_async_control
+  secondary_node_ids:
+    - emb_vla_token_arch
+    - inf_roofline_kvcache
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    具身智能系统普遍采用快慢双系统（System 1 / System 2）分层架构，例如让十亿级 VLM 运行在 1–5Hz、轻量级动作策略/伺服控制运行在 50–200Hz。为什么通常不直接让大型自回归 VLM 以 100Hz 闭环直接输出底层关节控制指令？
+  options:
+    - id: A
+      text: |-
+        因为现代机械臂底层总线协议禁止接收来自参数量超过 100M 模型的控制信号，任何超过该规模的神经网络在操作系统网络栈层面都会被拦截，从而无法以 100Hz 持续发送标准 UDP 控制报文。
+      is_correct: false
+      misconception: |-
+        底层机器人总线只关心控制指令的格式、时间戳与到达频率，并不检查也不可能知道生成指令的神经网络参数规模。
+    - id: B
+      text: |-
+        因为低频语义规划（System 2）已经完全不需要任何视觉感知输入，而高频控制（System 1）仅负责在任务结束前播放一段预先写死的音频提示。
+      is_correct: false
+      misconception: |-
+        System 2 仍需结合图像与语言进行高层意图与场景理解；System 1 负责的则是高频实时动作生成、接触力顺应与轨迹跟踪，而非播放音频。
+    - id: C
+      text: |-
+        因为大模型单次推理延迟通常在数十至数百毫秒量级，无法满足 10ms 以内的 100Hz 硬实时控制周期；拆分为低频语义规划与高频动作执行可兼顾泛化智能与动态响应稳定性。
+      is_correct: true
+      rationale: |-
+        100Hz 要求严格 <10ms 的闭环周期，而大型 VLM 的视觉编码与解码远超此预算；分层解耦让慢系统管“做什么/去哪”，快系统管“如何平稳实时地做”。
+    - id: D
+      text: |-
+        因为大型 VLM 的注意力层在数学上无法表达任何连续三维坐标向量，只有将频率严格限制在 1Hz 以下时注意力输出才会变为合法的实数张量。
+      is_correct: false
+      misconception: |-
+        注意力机制在任何频率下都输出合法实数张量，频率约束来源于**推理延迟与控制带宽**，而非注意力层本身的数学合法性。
+  explanation: |-
+    **快慢双系统（System 1 / System 2）的分层动因**：
+    - **控制周期约束**：50–200Hz 对应每步只有 **5–20 ms** 的时间预算。大型 VLM（3B–7B+）即使在高端 GPU 上完成一次视觉编码与解码，端到端延迟也常在 **100–500 ms**（即 2–10Hz），若直接卡在闭环里会引入严重相位滞后，引发接触冲击与控制发散。
+    - **时间尺度天然分离**：
+      - **System 2（慢系统，1–5Hz）**：擅长开放世界语义理解、长程任务拆解、子目标切换与异常重规划，对几十到几百毫秒延迟不敏感；
+      - **System 1（快系统，50–200Hz+）**：轻量级 Diffusion/Flow 动作头与底层 PD/阻抗伺服，擅长连续运动平滑性、接触顺应与快速抗扰。
+    - 两者通过结构化中间接口与异步缓冲协同工作，同时收获**高泛化语义能力**与**高稳定实时控制能力**。
+  references:
+    - "Figure AI, Helix: A Vision-Language-Action Model for Generalist Humanoid Control (2025)"
+    - "NVIDIA, GR00T N1: An Open Foundation Model for Generalist Humanoid Robots (2025)"
+  tags:
+    - System 1/2
+    - Hierarchical Control
+    - Real-Time Latency
+
+- id: emb_q41
+  domain_id: embodied_ai
+  primary_node_id: emb_sys12_async_control
+  secondary_node_ids:
+    - emb_vla_finetune_grounding
+    - emb_act_chunking_cvae
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    在设计 System 2（低频 VLM）向 System 1（高频动作策略）传递信号的接口时，常见三种形式：自然语言子目标（subgoal text）、显式几何关键点/轨迹点（keypoint/affordance）、以及连续隐向量（latent embedding）。关于这三种接口在**可解释性、端到端联合优化能力与对预训练知识的利用**上的权衡，哪项描述最准确？
+  options:
+    - id: A
+      text: |-
+        连续隐向量接口在无需任何额外解耦训练的情况下天然具备人类可直接肉眼审计的几何坐标含义，并且是跨不同机构模型之间零适配即插即用的最佳标准协议。
+      is_correct: false
+      misconception: |-
+        连续隐向量恰恰**最难直接解释与调试**，且强烈依赖与 System 2/1 共享的隐空间训练分布，通常无法在不同独立训练的模型间即插即用。
+    - id: B
+      text: |-
+        语言子目标与几何关键点更便于人类调试、模块解耦和复用既有规划/逆解工具，但可能丢失细腻意图与接触线索；连续隐向量信息带宽更高且支持端到端联合反传，但可解释性与模块化最弱。
+      is_correct: true
+      rationale: |-
+        离散/显式接口（文本、2D/3D 关键点）清晰可检视却存在信息瓶颈；连续潜向量（如 Helix / GR00T 风格）打通梯度且保留丰富视觉-语义细节，但高度黑盒且耦合训练。
+    - id: C
+      text: |-
+        自然语言子目标能无损编码机械臂末端的 6 维刚体接触力矩变化曲线和毫秒级滑移微振信息，因此其控制信息带宽总是严格高于连续隐向量接口。
+      is_correct: false
+      misconception: |-
+        文本离散符号表达高频连续力学细节（如微小滑移、柔顺施力节奏）的带宽远低于高维连续隐向量。
+    - id: D
+      text: |-
+        显式几何关键点接口必须要求 System 1 完全放弃全部实时视觉观测与本体力觉输入，因为一旦上游传递了三维目标关键点坐标，任何高频避障与局部触觉顺应都可以靠静态直线插值独立完成。
+      is_correct: false
+      misconception: |-
+        即使给定了目标关键点，局部遮挡、物体滑移和接触顺应依然需要 System 1 持续融合高频视觉/本体/力觉反馈，并非简单开环直线插值。
+  explanation: |-
+    **快慢双系统接口的经典三角权衡**：
+    | 接口形式 | 典型代表 | 优势 | 主要局限 |
+    | --- | --- | --- | --- |
+    | 语言子目标（Subgoal） | SayCan / RT-H 风格 | 可解释、可直接复用强 VLM 推理、易跨模块替换 | 难表达精细抓取姿态与连续力控细节 |
+    | 几何关键点 / Affordance | ReKep / MOKA 风格 | 显式 3D 约束清晰、可接经典 IK/MPC 规划器 | 易受关键点检测误差与非刚体形变限制 |
+    | 连续隐向量（Latent） | Helix / GR00T N1 风格 | 信息带宽高、可端到端联合优化、保留丰富语境 | 黑盒难调试、双系统隐空间强耦合 |
+
+    工程实践中，许多系统还会采用**混合接口**（例如慢系统同时输出子任务标签 + 隐式语义特征或粗路径点）来平衡可调试性与灵巧性能。
+  references:
+    - "Figure AI, Helix: A Vision-Language-Action Model for Generalist Humanoid Control (2025)"
+    - "Huang et al., ReKep: Spatio-Temporal Reasoning of Relational Keypoint Constraints for Robotic Manipulation (CoRL 2024)"
+  tags:
+    - System 1/2
+    - Latent Interface
+    - Subgoal
+    - Keypoint
+
+- id: emb_q42
+  domain_id: embodied_ai
+  primary_node_id: emb_sys12_async_control
+  secondary_node_ids:
+    - emb_act_chunking_cvae
+    - emb_pd_pid_servo
+  type: scenario_diagnosis
+  difficulty: 4
+  stem: |-
+    某团队采用异步客户端-服务器架构部署 50Hz 的 Action Chunking 策略（每步 20 ms，预测块长 $T_p = 30$ 步）：机器人端一边按 50Hz 消耗旧动作块，一边每隔 10 步向 GPU 服务器异步发送一次观测请求；GPU 推理耗时固定约 200 ms（恰好相当于 10 个控制步）。真机运行时，每当新预测块返回，机器人手臂都会猛烈向后瞬移抽搐一下（回跳到约 10 步前的轨迹位置），随后才重新往前推进。以下哪项是最直接的根因与修复策略？
+  options:
+    - id: A
+      text: |-
+        机器人端直接把延迟 200 ms 返回的新动作块下标 `0` 当成当前时刻执行，而该预测其实是基于 10 步前旧观测算出的（已过期 10 步）；应按时间戳丢弃前 10 步过期动作并从对齐索引处平滑拼接。
+      is_correct: true
+      rationale: |-
+        观测时刻为 $t_0$、返回时刻为 $t_0 + 10$，新块 `chunk[0]` 对应的是过去时刻 $t_0$ 的位置，直接覆写当前缓冲会导致手臂猛然拉回 10 步前；对齐时间戳（及 Real-Time Chunking 过渡）才能消除跳变。
+    - id: B
+      text: |-
+        这是因为 GPU 服务器在推理 200 ms 期间把所有动作张量的浮点数精度自动降级成了 `int8`，导致返回的动作坐标每次都恰好向基坐标系原点偏移了 10 个量化阶梯。
+      is_correct: false
+      misconception: |-
+        服务器不会因为推理耗时 200 ms 而自动把浮点输出降级成 `int8`，量化误差也不会刚好呈现周期性的“回跳到 10 步前轨迹位置后再重新往前推进”。
+    - id: C
+      text: |-
+        原因必然是 Action Chunk 长度 $T_p = 30$ 超过了 50Hz 伺服总线的单帧最大字节数，因此网络协议栈每 10 步自动截断并重发了旧的缓存数据包。
+      is_correct: false
+      misconception: |-
+        30 步 7-DoF float32 动作块仅约 840 字节，远小于以太网 MTU（1500 字节），不会触发协议层固定 10 步截断重传。
+    - id: D
+      text: |-
+        异步双缓冲本身不可能实现平滑切换，只要把 GPU 推理结果先存入磁盘再让机器人每 20 ms 轮询读取文件，就能在不做任何时间戳对齐的情况下自动消除回跳抽搐。
+      is_correct: false
+      misconception: |-
+        落盘轮询只会额外引入更大的磁盘 I/O 延迟，完全不改变“新块起点对应旧观测时刻 $t_0$”这一根本时间错位问题。
+  explanation: |-
+    **异步推理中的过期前缀（Stale-Prefix）错位与 Real-Time Chunking（RTC）对齐**：
+    - 设机器人于时刻 $t_0$ 采样观测并发送异步请求，经过推理延迟 $d = 200\text{ ms} = 10$ 步（control dt = 20 ms），在时刻 $t_1 = t_0 + 10$ 才收到新块 $A^{\text{new}}[0:30]$。
+    - 此时 $A^{\text{new}}[0:10]$ 描述的是 **$t_0 \to t_0 + 10$ 这段已经过去的轨迹**！
+    - 如果机器人端朴素地直接从 $A^{\text{new}}[0]$ 开始执行，目标位置会突然从 $t_0+10$ 附近**猛然拉回 $t_0$ 附近**，引起剧烈顿挫、抽搐甚至触发急停。
+    - **标准修复**：
+      1. **严格时间戳对齐（Drop Stale Prefix）**：记录请求时的观测时间戳 $t_0$，收到新块后丢弃已过期的前 $d = t_{\text{now}} - t_0$ 步，从索引 $d$ 开始与旧块剩余尾部融合（如线性/余弦混合或指数加权过渡）；
+      2. **Real-Time Chunking（RTC） / Inpainting 引导**：在生成新块 $A^{\text{new}}$ 时，将延迟窗口 $0:d$ 内**已经承诺正在执行**的旧块动作作为硬/软前缀约束（inpainting），确保新块第 $d$ 步与当前真实执行状态连续无跳变。
+  references:
+    - "Black et al., Real-Time Execution of Action Chunking Flow Policies (2025)"
+  tags:
+    - Async Inference
+    - Chunk Alignment
+    - RTC
+    - Latency
+
+- id: emb_q43
+  domain_id: embodied_ai
+  primary_node_id: emb_sim2real_dr_rma
+  secondary_node_ids:
+    - emb_impedance_contact
+    - rl_trpo_ppo
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    将在 MuJoCo 或 Isaac Gym 等物理仿真器中用 RL 高分训练好的运动控制策略直接迁移到真机上时，往往表现大幅下滑（Reality Gap）。域随机化（Domain Randomization, DR）解决这一问题的核心思想是什么？
+  options:
+    - id: A
+      text: |-
+        在仿真训练阶段强行将重力加速度设为零、关闭全部刚体碰撞检测，使策略无需面对复杂的接触力学差异就能学会在真机上稳定奔跑与抓取。
+      is_correct: false
+      misconception: |-
+        关闭重力和碰撞会让仿真环境失去最基本的物理约束，策略学到的动作在真机上会立刻摔倒或撞毁，而不是缩小 Reality Gap。
+    - id: B
+      text: |-
+        直接把真机传感器读数全部替换成固定常数并丢弃观测噪声，从而强迫真机物理硬件在部署阶段自动向理想无噪声仿真器收敛。
+      is_correct: false
+      misconception: |-
+        硬件物理特性不会向仿真器收敛，丢弃传感器读数只会把闭环策略变成毫无抗扰能力的盲执行开环控制。
+    - id: C
+      text: |-
+        通过在仿真训练阶段只用唯一一组标定到小数点后八位的理想参数反复过拟合，确保策略对现实世界中哪怕 1% 的摩擦与质量波动都保持绝对零敏感。
+      is_correct: false
+      misconception: |-
+        单一参数点极易让 RL 策略利用仿真器的数值漏洞和精确常数（reward hacking），面对现实世界微小的摩擦、延迟或质量误差反而最为脆弱。
+    - id: D
+      text: |-
+        在仿真训练时对物理动力学与观测参数（如摩擦系数、质量、电机增益、控制延迟与传感器噪声）施加足够宽的随机采样分布，迫使策略学会对真实世界偏差鲁棒并尽量将真机视为该分布内的一个样本。
+      is_correct: true
+      rationale: |-
+        DR 通过在训练期覆盖真机未知物理参数的可能范围，打破策略对单一理想仿真参数的过拟合，从而显著提高零样本 Sim-to-Real 迁移成功率。
+  explanation: |-
+    **Reality Gap 与域随机化（Domain Randomization, DR）基础**：
+    - **Reality Gap 主要来源**：① 执行器动力学失配（电机响应延迟、死区、反电动势、齿轮间隙）；② 接触与摩擦模型近似（仿真器软/刚体接触求解器与真实橡胶/地毯差异）；③ 质心与惯量误差；④ 传感器噪声、观测延迟与相机光影材质域差。
+    - **DR 的直觉**：既然很难把仿真器做到 100% 真实，就在合理先验范围内对参数 $\xi \sim p(\Xi)$（如地面摩擦 $\mu \in [0.4, 1.2]$、机身质量偏移 $\pm 20\%$、执行延迟 $0\text{--}30\text{ ms}$）进行随机化，使真实世界 $\xi_{\text{real}}$ 大概率落在训练分布支撑集内。
+    - 若想在 DR 之上进一步避免策略过度保守，常结合 **系统辨识（System ID）** 收缩随机化范围，或使用 **RMA** 让策略在部署期在线自适应估计物理潜变量。
+  references:
+    - "Tobin et al., Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World (IROS 2017)"
+    - "Peng et al., Sim-to-Real Transfer of Robotic Control with Dynamics Randomization (ICRA 2018)"
+  tags:
+    - Sim-to-Real
+    - Domain Randomization
+    - Reality Gap
+
+- id: emb_q44
+  domain_id: embodied_ai
+  primary_node_id: emb_sim2real_dr_rma
+  secondary_node_ids:
+    - rl_trpo_ppo
+    - emb_locomotion_mpc_wbc
+  type: scenario_diagnosis
+  difficulty: 2
+  stem: |-
+    某团队为四足机器人训练 Sim-to-Real 步态策略时，担心真实环境摩擦力和负载未知，于是把地面摩擦随机化拉宽到 $[0.05, 3.0]$、机身额外负载拉到 $[-5\text{ kg}, +30\text{ kg}]$、控制延迟拉到 $[0, 150\text{ ms}]$。结果训练收敛后，机器人在正常干燥木地板（摩擦约 $0.7$、无额外负载、延迟约 $15\text{ ms}$）上虽极少翻倒，但迈步极度保守缓慢、步态僵硬且始终无法达到目标行走速度。最合理的诊断是什么？
+  options:
+    - id: A
+      text: |-
+        过度激进的域随机化（Over-aggressive DR）迫使单一无记忆/无自适应策略在冰面到强粘滞、极重载与极高延迟等极端条件下寻找统一最坏情况解，导致在常规工况下严重保守退化。
+      is_correct: true
+      rationale: |-
+        固定参数网络必须在同一个观测输入下同时兼容 $[0.05, 3.0]$ 的摩擦和 150 ms 延迟，最优平均/最坏情况策略只能牺牲速度与敏捷性，采取谨慎小碎步保底防摔。
+    - id: B
+      text: |-
+        策略在木地板上速度慢说明随机化范围还不够宽，应该继续把摩擦下限降到 $0.001$、延迟上限拉升到 $1000\text{ ms}$，才能逼出最敏捷的冲刺步态。
+      is_correct: false
+      misconception: |-
+        继续扩大不切实际的极端参数只会进一步恶化策略的保守程度，甚至导致训练完全无法学出可行步态。
+    - id: C
+      text: |-
+        因为 PPO 算法在原理上无法控制任何带有摩擦参数的物理刚体，只有将地面摩擦随机化范围固定锁死为绝对零值（完全无摩擦）时策略才能加速到目标速度。
+      is_correct: false
+      misconception: |-
+        零摩擦地面根本无法提供足端推进所需的切向反作用力；PPO 在合理摩擦范围配合良好奖励和自适应机制下完全能够学出高敏捷动态步态。
+    - id: D
+      text: |-
+        这是因为仿真器时间步长太小引起的物理数值爆炸，只需把真机控制频率从 50Hz 降低到 2Hz 就能让四足机器人自动恢复高速敏捷步态。
+      is_correct: false
+      misconception: |-
+        题目中机器人“极少翻倒但保守缓慢”，并非数值发散崩溃；把真机频率降到 2Hz 反而会急剧加大控制相位滞后，导致当场失稳摔倒。
+  explanation: |-
+    **过度域随机化（Over-aggressive DR）引发的保守策略退化**：
+    - 当随机化范围远超真机实际波动范围（如摩擦 0.05 相当于涂油冰面、150 ms 延迟远超总线周期），并且策略无法在测试期在线辨识当前环境参数时，同一个策略被迫求**最坏/平均情况下的鲁棒安全解**。
+    - 在足式控制中，最稳妥的“保命解”就是大幅压低迈步高度、缩小步幅、降低前向速度并增大关节阻尼感——表现为**极难摔倒却过于保守、敏捷性丧失**。
+    - **解决思路**：
+      1. 用 **System ID（系统辨识）** 实测执行器响应、延迟与典型负载区间，将 DR 收敛至物理合理边界；
+      2. 引入 **课程式 DR（Curriculum DR）**，先在窄范围学出敏捷步态再逐步拓宽；
+      3. 引入 **历史自适应 / RMA（Rapid Motor Adaptation）**，让策略能根据近期本体状态-动作序列实时区分“我现在踩在冰面还是木地板”，从而兼得鲁棒性与高性能。
+  references:
+    - "Kumar et al., RMA: Rapid Motor Adaptation for Legged Robots (RSS 2021)"
+    - "Rudin et al., Learning to Walk in Minutes Using Massively Parallel Deep Reinforcement Learning (CoRL 2021)"
+  tags:
+    - Domain Randomization
+    - Conservative Policy
+    - System ID
+    - Sim-to-Real
+
+- id: emb_q45
+  domain_id: embodied_ai
+  primary_node_id: emb_sim2real_dr_rma
+  secondary_node_ids:
+    - rl_trpo_ppo
+    - emb_locomotion_mpc_wbc
+  type: multi_choice
+  difficulty: 3
+  stem: |-
+    为了既利用仿真器里丰富的真值物理信息（如精确地面摩擦、真实质心偏移、外力扰动与周围地形高程），又保证部署到真机时仅依赖机载可观测传感器（如 IMU、关节编码器与历史动作），常采用非对称 Actor-Critic（Asymmetric Actor-Critic）或 RMA（Rapid Motor Adaptation）Teacher-Student 蒸馏范式。下列哪些陈述是正确的？（多选）
+  options:
+    - id: A
+      text: |-
+        非对称 Actor-Critic 的标准做法是让部署期运行的 Actor 网络直接读取仿真器特权真值（如精确摩擦系数与外力向量），而仅在训练期使用的 Critic 网络则刻意只接收带噪 IMU 读数。
+      is_correct: false
+      misconception: |-
+        这里恰恰把 Actor 与 Critic 写反了：应该是训练期专属的 Critic 额外读取特权真值以降低价值估计方差，而需要在真机部署的 Actor 只能依赖机载可观测传感器输入。
+    - id: B
+      text: |-
+        在 RMA 的第一阶段，Teacher 策略利用环境因子编码器 $\mu(e_t)$ 把地面摩擦、质量、外力等特权参数压缩为外在潜向量 $z_t$，与本体状态一起通过 RL 训练出高性能控制策略。
+      is_correct: true
+      rationale: |-
+        第一阶段在仿真中特权信息 $e_t$ 直接可得，让 Teacher 策略先针对不同环境动力学学出非保守的最优自适应动作。
+    - id: C
+      text: |-
+        在 RMA 的第二阶段，冻结 Teacher 主干动作网络，训练一个仅接收近期本体状态-动作历史 $(x_{t-H:t}, a_{t-H:t})$ 的 Adaptation Module 去监督回归特权潜向量 $z_t$（而非从零再做稀疏 RL）。
+      is_correct: true
+      rationale: |-
+        历史观测隐含了当前动力学响应特征（如打滑或沉重感）；用监督回归拟合 $z_t$ 训练速度快、方差小，且部署时完全不需要特权传感器。
+    - id: D
+      text: |-
+        相比纯无记忆的宽范围域随机化策略，RMA 的核心优势在于策略可以在真机运行时在线隐式推断当前环境变化（如突然负重或踩上湿滑地砖），从而避免过度保守退化。
+      is_correct: true
+      rationale: |-
+        RMA 将“统一最坏情况解”转化为“条件化自适应解”，在线根据真实动力学反馈调整 $z_t$，同时保留敏捷度与强鲁棒性。
+    - id: E
+      text: |-
+        RMA 在真机部署时必须同时挂载高精度摩擦计和地面压力测力板来实时测量精确 $e_t$，因为第二阶段蒸馏后的 Adaptation Module 只能作为离线评估指标使用。
+      is_correct: false
+      misconception: |-
+        RMA 蒸馏的核心目的正是**彻底摆脱部署期对特权信息 $e_t$ 的依赖**；真机上实时运行的正是只吃本体历史的 Adaptation Module + 冻结的基础动作策略。
+  explanation: |-
+    **特权信息蒸馏与 RMA（Rapid Motor Adaptation）的两阶段范式**：
+    - **Phase 1（仿真特权 RL）**：
+      - 仿真器免费提供真机难以直接测量的特权环境因子 $e_t$（摩擦系数、质心/质量偏移、关节阻尼、外力冲量、地形高程等）。
+      - 环境编码器 $z_t = \mu(e_t)$ 将高维特权物理量压缩为低维环境潜向量（extrinsics），基础策略 $\pi(a_t \mid x_t, a_{t-1}, z_t)$ 与 $\mu$ 联合通过 PPO 在 DR 仿真中训练。
+    - **Phase 2（监督蒸馏自适应模块）**：
+      - 冻结 $\pi$，部署当前策略采集带有真值 $z_t$ 的轨迹，用 **TCN / MLP / Transformer 历史编码器** $\phi(x_{t-H:t}, a_{t-H:t})$ 通过回归损失 $\|\hat{z}_t - z_t\|_2^2$ 预测潜向量（或结合 DAgger 式闭环 rollout 消除学生分布偏移）。
+      - **部署期**：仅运行 $\hat{z}_t = \phi(\text{history})$ 与 $\pi(a_t \mid x_t, a_{t-1}, \hat{z}_t)$，无需任何特权传感器即可在真机上实现毫秒级动力学自适应。
+  references:
+    - "Pinto et al., Asymmetric Actor Critic for Image-Based Robot Learning (RSS 2018)"
+    - "Kumar et al., RMA: Rapid Motor Adaptation for Legged Robots (RSS 2021)"
+  tags:
+    - RMA
+    - Asymmetric Actor-Critic
+    - Privileged Information
+    - Teacher-Student
+
+- id: emb_q46
+  domain_id: embodied_ai
+  primary_node_id: emb_teleop_data_flywheel
+  secondary_node_ids:
+    - emb_action_observation_spaces
+    - emb_bc_dagger_shift
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在真机模仿学习数据采集飞轮中，主从臂（Leader-Follower，如 ALOHA）、VR 手柄遥操作和手持式夹爪（UMI）是三种常见范式。关于它们在**数据采集效率、力觉反馈以及与机器人本体耦合度**上的核心差异，以下哪项概括最准确？
+  options:
+    - id: A
+      text: |-
+        UMI 手持式夹爪必须在实验室地面固定安装两台重型工业机械臂才能采集桌面演示数据，因此它无法脱离真机硬件去户外、办公室或真实家庭场景中大规模低成本收集多场景操作数据。
+      is_correct: false
+      misconception: |-
+        恰恰相反，UMI 的最大优势就是**便携无本体依赖（robot-free）**：只需手持装有鱼眼相机与跟踪模块的轻便夹爪即可在任意家庭/户外环境高速采集演示。
+    - id: B
+      text: |-
+        主从臂同构且有操作手感但场地受限；VR 遥操灵活却常缺力觉反馈且需逆解映射；UMI 无本体依赖便于多场景快速采数，但依赖视觉-SLAM 标定与夹爪对齐。
+      is_correct: true
+      rationale: |-
+        这三种采集方式的核心权衡正在于：物理接触手感/对齐精度 vs 硬件成本、场地便携性与跨本体复用效率。
+    - id: C
+      text: |-
+        VR 遥操作无需任何逆运动学求解或手柄位姿-末端坐标系标定，因为 VR 眼镜内部光学传感器可直接输出 14 个机械臂关节的物理编码器绝对读数。
+      is_correct: false
+      misconception: |-
+        VR 手柄仅提供操作者手部的 6-DoF 末端空间位姿，必须经过坐标系重映射（retargeting）和逆运动学（IK）求解才能转化为具体机械臂关节指令。
+    - id: D
+      text: |-
+        主从臂方案与 UMI 方案完全不需要任何相机视角标定或操作员手部动作记录，只需用麦克风录制桌面碰撞声波即可自动生成全部 6-DoF 机械臂训练轨迹。
+      is_correct: false
+      misconception: |-
+        视觉模仿学习的核心数据始终是同步的视觉观测序列与本体/末端动作轨迹，仅靠麦克风声波无法恢复 6-DoF 空间抓放动作。
+  explanation: |-
+    **三种主流具身数据采集范式对比**：
+    - **主从臂（Leader-Follower，如 ALOHA / GELLO）**：
+      - 优势：主从运动学高度同构，直接记录真实关节角，动作噪声小、无 IK 奇异点，操作员还能获得一定物理接触手感；
+      - 局限：受限于特定机械臂硬件，很难低成本搬入成百上千个真实家庭场景。
+    - **VR 手柄 / 动捕遥操作**：
+      - 优势：支持跨多种构型（单臂/双臂/人形）部署，操作空间大；
+      - 局限：通常缺乏直接力觉反馈（容易硬碰或捏碎脆弱物体），需仔细处理 Retargeting 与 IK 延迟/奇异点。
+    - **手持便携夹爪（UMI, Universal Manipulation Interface）**：
+      - 优势：完全脱离真实机械臂，低成本、极高便携性与采集吞吐，可覆盖极丰富的“野外”场景分布；
+      - 局限：依赖视觉惯性里程计/SLAM 提取高精度末端位姿，且需对齐夹爪几何、鱼眼相机视角与实际部署机械臂的运动延迟。
+  references:
+    - "Zhao et al., Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware (RSS 2023)"
+    - "Chi et al., Universal Manipulation Interface: In-The-Wild Robot Teaching Without In-The-Wild Robots (RSS 2024)"
+  tags:
+    - Teleoperation
+    - UMI
+    - Leader-Follower
+    - Data Flywheel
+
+- id: emb_q47
+  domain_id: embodied_ai
+  primary_node_id: emb_teleop_data_flywheel
+  secondary_node_ids:
+    - emb_bc_dagger_shift
+    - emb_act_chunking_cvae
+  type: scenario_diagnosis
+  difficulty: 2
+  stem: |-
+    某团队用普通多路 USB 相机（未做硬件同步触发）和 50Hz 关节状态日志录制了一批桌面抓放遥操作数据，并直接按**磁盘写入顺序的帧下标**配对图像与动作，同时未做任何静止停顿帧清洗（操作员每次抓取前平均犹豫停顿 2 秒）。训练出的模仿策略在真机上既经常在物体附近僵死不动，又在高速接近阶段频繁提前闭合夹爪抓空。最贴合这两类症状的联合数据质量问题是？
+  options:
+    - id: A
+      text: |-
+        训练数据集的图像分辨率过高导致显卡 PCIe 带宽不足，只要将所有 RGB 图像降采样为 $8 \times 8$ 灰度图，夹爪提前闭合与原地停顿都会自动消失。
+      is_correct: false
+      misconception: |-
+        降到 $8 \times 8$ 灰度图会摧毁物体位置与夹爪开闭状态信息，既不能修复相机-关节的时间戳漂移，也无法消除大量无意义静止帧对动作分布的污染。
+    - id: B
+      text: |-
+        遥操作员示范速度过快超过了自然语言分词器的最大字符长度，只要在每条演示轨迹结尾追加 100 帧全黑图像即可平衡数据分布。
+      is_correct: false
+      misconception: |-
+        遥操作速度与文本分词器长度毫无关联，追加全黑图像只会向数据集注入更多无效噪声帧。
+    - id: C
+      text: |-
+        USB 相机曝光传输延迟导致未对齐下标时图像与动作出现时间偏移（引发提前闭合/滞后），且大量未清洗的犹豫停顿帧稀释了有效动作概率（引发物体附近冻结僵死）。
+      is_correct: true
+      rationale: |-
+        帧下标对齐会掩盖几十至上百毫秒的异步时间错位（skew），使策略学到错配的夹爪触发时机；而大量零速度停顿帧会让策略在目标附近高概率输出原地不动。
+    - id: D
+      text: |-
+        所有多路 USB 相机出厂时都会自动在硬件内部完成与外部机器人机械臂编码器的微秒级 PTP 锁相，因此出现提前闭合必然是 PyTorch DataLoader 的 `num_workers` 设为大于 1 引起的。
+      is_correct: false
+      misconception: |-
+        普通消费级 UVC USB 相机通常没有任何外部硬件触发或 PTP 锁相能力，帧到达主机时存在抖动与可变传输延迟；`num_workers > 1` 只要正确维护样本索引并不会打乱单条轨迹内部时序。
+  explanation: |-
+    **真机数据飞轮中最隐蔽的两大“数据毒素”**：
+    1. **相机-动作时间戳偏移（Timestamp Skew）**：普通 USB 相机经过曝光、ISP、USB 传输与解码缓冲后，主机收到图像的时间戳通常滞后于真实物理时刻 30–150 ms（且多路相机之间帧率还会抖动）。若粗暴按数组下标配对 `(img[i], action[i])`，在高速运动阶段就会错配夹爪开合或接触时刻，真机上极易**提前闭合抓空**或**来不及停下撞击物体**。
+       - 解法：使用硬件触发同步，或在采集端打统一单调时钟时间戳（如 `CLOCK_MONOTONIC`）并按实际延迟补偿做插值重采样对齐。
+    2. **未清洗的犹豫停顿帧（Idle / Pause Frames）**：人类遥操员在寻找按钮、切换想法或确认抓取时常停顿 1–3 秒，产生海量 `(o_t, a_t ≈ 0)` 样本。这些帧会严重误导单步乃至短窗口策略在关键过渡位置陷入原地冻结。
+       - 解法：在入库清洗阶段根据末端速度/夹爪变化阈值过滤无意义静止段（同时保留必要的短暂抓稳等待）。
+  references:
+    - "Chi et al., Universal Manipulation Interface: In-The-Wild Robot Teaching Without In-The-Wild Robots (RSS 2024)"
+  tags:
+    - Timestamp Sync
+    - Data Curation
+    - Idle Frames
+    - Teleoperation
+
+- id: emb_q48
+  domain_id: embodied_ai
+  primary_node_id: emb_teleop_data_flywheel
+  secondary_node_ids:
+    - emb_vla_finetune_grounding
+    - ml_generalization_reg
+  type: multi_choice
+  difficulty: 4
+  stem: |-
+    在汇报具身操作策略的性能时，团队常结合仿真基准（如 LIBERO、CALVIN）与真机闭环评测。为了避免得出虚高且无法复现的评测结论，下列哪些属于**必须警惕并纠正的闭环评测协议陷阱**？（多选）
+  options:
+    - id: A
+      text: |-
+        只汇报在固定少量初始摆放位置（如 10 次 rollout）下挑选出的最好那一组检查点成功率，而忽略了统计置信区间、随机种子波动以及分布外物体位置/干扰物下的泛化退化。
+      is_correct: true
+      rationale: |-
+        10 次 rollout 的二项分布标准误可高达 $\sqrt{0.5 \times 0.5 / 10} \approx 15.8\%$，对单个最好 checkpoint 做事后挑选会产生严重过拟合选择偏差（cherry-picking）。
+    - id: B
+      text: |-
+        将训练阶段使用过的全部仿真任务初始状态与物体姿态固定为评测集，且同时采用双视角加语言条件，因为这样才能保证评测过程具有严格的科学可比性。
+      is_correct: false
+      misconception: |-
+        直接使用**训练过**的精确初始状态与姿态进行评测只能检验背诵记忆（in-sample fitting），无法反映真正的闭环泛化能力；评测集必须包含独立未见初始分布与合理的干扰扰动。
+    - id: C
+      text: |-
+        在真机闭环评测中，每次任务开始前都由同一名研究人员严格按照预定义坐标网格盲置物体、固定照明与超时步数，并对失败案例分类记录（如抓空/滑落/撞击/语义选错）。
+      is_correct: false
+      misconception: |-
+        这一项描述的恰恰是值得推荐的**规范评测最佳实践**（公平复位、固定预算、失败归因分析），而不是需要纠正的评测陷阱！
+    - id: D
+      text: |-
+        在对比两个不同策略时，隐式放宽了其中一个模型的最大允许执行步数、人工多次微调重摆直至成功，或者未统一成功率与部分分（sub-task / chain length）的判定阈值。
+      is_correct: true
+      rationale: |-
+        不一致的时间预算、人工复位干预或松紧不一的成功判定标准会彻底破坏横向对比的公平性，使微小或虚假的增益被包装成显著突破。
+  explanation: |-
+    **仿真与真机闭环评测协议的常见陷阱与严谨规范**：
+    - **统计学与样本量**：闭环成功率是典型的伯努利试验。若 $p = 0.6$，仅测 $n = 10$ 次时标准误 $\text{SE} = \sqrt{\frac{0.6 \times 0.4}{10}} \approx 15.5\%$，两组方法差 10%–20% 完全可能纯属噪声。**在真机上尽量扩大 rollout 数（如每任务 20–50 次），汇报均值与 Wilson/Bootstrap 置信区间，并提前固定评估 checkpoint**。
+    - **严格隔离泛化维度**：至少区分 ① In-Distribution（未见初始位姿）、② Distractor/Background（新干扰物/光影）、③ Language Paraphrase（改写指令）、④ New Object Instance（新物体实例）。
+    - **统一预算与归因**：对比基线时务必对齐控制频率、最大步数/超时阈值、自动化/网格化复位规则以及明确无歧义的物理成功判定，同时对失败类型（感知/接地错、抓取滑落、碰撞超限、长程子任务断裂）做分类统计，才能真正驱动数据飞轮迭代。
+  references:
+    - "Liu et al., LIBERO: Benchmarking Knowledge Transfer for Lifelong Robot Learning (NeurIPS 2023)"
+    - "Mees et al., CALVIN: A Benchmark for Language-Conditioned Policy Learning for Long-Horizon Robot Manipulation Tasks (RA-L 2022)"
+  tags:
+    - Evaluation Protocol
+    - LIBERO
+    - CALVIN
+    - Real-World Eval

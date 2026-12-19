@@ -1,0 +1,1266 @@
+- id: gw_q01
+  domain_id: gen_world
+  primary_node_id: gw_vae_vq
+  secondary_node_ids:
+    - emb_act_chunking_cvae
+    - mc_prob_info
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在 ACT（Action Chunking with Transformers）中，模型使用 CVAE 将人类示范的一段未来动作序列 $a_{t:t+k}$ 编码为风格潜变量 $z$，并在训练时同时优化动作重构损失与 KL 散度项 $\beta \cdot D_{\mathrm{KL}}(q_\phi(z \mid a_{t:t+k}, s_t) \| \mathcal{N}(0, I))$。关于这两项之间的直观权衡，以下哪项表述最准确？
+  options:
+    - id: A
+      text: |-
+        KL 散度项用于鼓励解码器把不同风格的人类动作平均成一条中位轨迹，从而消除抓取时的不确定性并提升成功率。
+      is_correct: false
+      misconception: |-
+        这把 CVAE 的作用说反了：没有潜变量 $z$ 的普通 L1/MSE 回归才会把多峰动作平均掉；KL 项的作用是约束 $z$ 的分布接近标准正态先验以便推理时采样，而不是平均动作。
+    - id: B
+      text: |-
+        只要将正则系数 $\beta$ 设得足够大（例如 $\beta = 100$），解码器就能从先验 $z \sim \mathcal{N}(0, I)$ 中学到最丰富的双手操作风格差异。
+      is_correct: false
+      misconception: |-
+        过大的 $\beta$ 会迫使后验 $q_\phi(z \mid a, s)$ 几乎恒等于标准正态分布，导致 $z$ 几乎不携带动作序列信息，即发生后验坍塌，反而丧失风格表达能力。
+    - id: C
+      text: |-
+        重构项督促 $z$ 记住当前示范的具体风格以精确还原动作块，KL 项则约束 $z$ 的分布贴近标准正态先验，使推理时可直接取 $z = 0$ 或从先验采样而不越界。
+      is_correct: true
+      rationale: |-
+        精确概括了 CVAE 的核心张力：重构损失保留示范差异，KL 项把潜空间规整到先验 $\mathcal{N}(0, I)$ 附近，保证训练（后验采样）与推理（固定 $z=0$ 或先验采样）之间分布对齐。
+    - id: D
+      text: |-
+        重构损失仅作用于编码器，KL 散度项仅作用于解码器，两项在反向传播中完全解耦，因此 $\beta$ 的取值对生成动作的平滑性没有任何影响。
+      is_correct: false
+      misconception: |-
+        重构损失的梯度会穿过重参数化采样同时回传至解码器和编码器；而 KL 项直接作用于编码器输出的均值与方差。两者通过潜变量 $z$ 强耦合，直接决定信息瓶颈宽窄。
+  explanation: |-
+    ACT 的 CVAE 目标函数为：
+    $$\mathcal{L} = \mathcal{L}_{\mathrm{recon}}(a_{t:t+k}, \hat{a}_{t:t+k}) + \beta \cdot D_{\mathrm{KL}}\!\left(q_\phi(z \mid a_{t:t+k}, q_t) \,\|\, \mathcal{N}(0, I)\right)$$
+    在人类遥操作中，同一个观测状态下可能存在多种合理轨迹（例如先向左绕还是先向右绕、快插还是慢插）。如果不引入潜变量 $z$，直接回归动作块会把不同风格混叠在一起。重构项要求编码器把“这段示范选择了哪种风格”压缩进 $z$，帮助解码器还原清晰轨迹；KL 项则扮演“容量阀门”，阻止编码器把不同示范随意塞到潜空间的偏远角落，确保推理时无法看到未来真值动作、只能令 $z = 0$（ACT 默认做法）或从 $\mathcal{N}(0, I)$ 采样时，解码器依然工作在熟悉的分布内。
+    当 $\beta \to 0$ 时，重构误差虽低，但潜空间分布散乱、推理时 $z=0$ 容易落入未见过区域；当 $\beta$ 过大时，后验退化为先验，潜变量失去信息，退回成普通的单峰回归策略。
+  references:
+    - "Zhao et al., Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware (RSS 2023)"
+    - "Kingma & Welling, Auto-Encoding Variational Bayes (ICLR 2014)"
+  tags:
+    - ACT
+    - CVAE
+    - KL Divergence
+    - Reconstruction
+
+- id: gw_q02
+  domain_id: gen_world
+  primary_node_id: gw_vae_vq
+  secondary_node_ids:
+    - mc_prob_info
+    - emb_vla_token_arch
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    在训练面向具身视觉或动作 Token 化的 VQ-VAE 与强自回归解码器时，研究者常同时遇到两类“表征失效”：一类是连续 VAE 的 Posterior Collapse（后验坍塌），另一类是 VQ-VAE 的 Codebook Collapse（码本坍塌）。以下关于两者成因与治理直觉的说法中，哪一项最准确？
+  options:
+    - id: A
+      text: |-
+        前者是强解码器忽略连续 $z$ 使 $q_\phi(z \mid x) \to p(z)$；后者是硬最近邻让多数码向量长期无梯度变死码，常用 EMA 与死码重置缓解。
+      is_correct: true
+      rationale: |-
+        清晰区分了两种坍塌机理：前者是 ELBO 下强解码器与 KL 惩罚博弈导致互信息归零；后者是硬最近邻 `argmin` 离散选择导致未命中码向量丧失梯度，需要 EMA、死码重启或余弦距离归一化。
+    - id: B
+      text: |-
+        码本坍塌只能通过大幅增大 Commitment Loss 系数 $\beta$ 来解决，因为这会把编码器输出推离现有高频码向量并迫使它们均匀落入所有空置的码本槽位。
+      is_correct: false
+      misconception: |-
+        增大 $\beta$ 会更强地把编码器输出拉向“已经被选中的”最近码向量 $z_q$，反而会强化少数活跃码本的马太效应，加剧而非缓解码本坍塌。
+    - id: C
+      text: |-
+        只要将 VQ-VAE 的码本大小 $K$ 从 512 扩大到 65536 并保持学习率不变，所有码向量就会被更均匀地利用，从而彻底消除码本利用率低下的问题。
+      is_correct: false
+      misconception: |-
+        盲目扩大码本容量 $K$ 往往会使每个码向量被采样的概率下降，更多槽位初始化后始终赢不了最近邻竞争，死码比例反而会大幅上升。
+    - id: D
+      text: |-
+        连续 VAE 的后验坍塌在特征维度越高时越不可能发生，且只需将潜变量先验从 $\mathcal{N}(0, I)$ 替换为均匀分布即可无需 KL 退火就完全根除。
+      is_correct: false
+      misconception: |-
+        高维潜变量叠加高容量自回归解码器时，KL 惩罚总和更大，反而更容易驱动编码器提前坍塌；单纯更换先验分布并不能消除强解码器绕过 $z$ 的优化捷径。
+  explanation: |-
+    虽然两者都表现为潜空间“信息容量浪费”，但动力学机制完全不同：
+    - **Posterior Collapse（连续 VAE）**：当解码器 $p_\theta(x_t \mid x_{<t}, z)$ 自身表达力极强时，模型不必依赖 $z$ 就能压低重构损失；优化器把 $q_\phi(z \mid x)$ 拉向先验 $p(z)$ 可直接让 KL 项归零。常见缓解手段包括 KL Annealing（前期压低 $\beta$）、Free Bits（给每维 KL 设下界）与解码器输入 Dropout。
+    - **Codebook Collapse（VQ-VAE）**：量化采用硬最近邻查找 `argmin`，只有本步被选中的码本向量才会收到 `codebook_loss` 和重构梯度；未被选中的向量长期处于“冻死”状态，随着编码器分布漂移更难再被选中。常见工程手段包括：使用 EMA（指数移动平均）更新码本、周期性用当前批次的编码特征重初始化低频死码（Codebook Reset / Restart）、将向量与码本 L2 归一化（改用余弦相似度）以及引入低维投影（如 VQGAN / FSQ）。
+  references:
+    - "van den Oord et al., Neural Discrete Representation Learning (NeurIPS 2017)"
+    - "Bowman et al., Generating Sentences from a Continuous Space (CoNLL 2016)"
+  tags:
+    - VQ-VAE
+    - Codebook Collapse
+    - Posterior Collapse
+    - EMA
+
+- id: gw_q03
+  domain_id: gen_world
+  primary_node_id: gw_vae_vq
+  secondary_node_ids:
+    - mc_pytorch_autograd
+  type: code_debug
+  difficulty: 3
+  code_language: python
+  stem: |-
+    某工程师为机器人动作 Token 化实现了一个带 Straight-Through Estimator（STE）的 VQ-VAE 量化层。训练时日志显示 `recon_loss` 虽在下降，但码本利用率剧烈抖动，且上游编码器（Encoder）参数从 `recon_loss` 反向传播得到的梯度恒为 0。请定位代码中的根因：
+  code_snippet: |-
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+
+    class ActionVQ(nn.Module):
+        def __init__(self, num_codes: int, code_dim: int, beta: float = 0.25):
+            super().__init__()
+            self.codebook = nn.Embedding(num_codes, code_dim)
+            self.beta = beta
+
+        def forward(self, z_e: torch.Tensor):
+            flat_z = z_e.reshape(-1, z_e.shape[-1])
+            dists = (
+                flat_z.pow(2).sum(dim=1, keepdim=True)
+                + self.codebook.weight.pow(2).sum(dim=1)
+                - 2.0 * flat_z @ self.codebook.weight.t()
+            )
+            idx = torch.argmin(dists, dim=1)
+            z_q = self.codebook(idx).view_as(z_e)
+            codebook_loss = F.mse_loss(z_q, z_e.detach())
+            commit_loss = F.mse_loss(z_e, z_q.detach())
+            z_q_st = z_q + (z_e - z_q).detach()
+            return z_q_st, codebook_loss + self.beta * commit_loss
+  options:
+    - id: A
+      text: |-
+        第 20–21 行的 `.detach()` 位置放反了，应改为 `F.mse_loss(z_q.detach(), z_e)` 与 `F.mse_loss(z_e.detach(), z_q)`。
+      is_correct: false
+      misconception: |-
+        第 20–21 行写法完全正确：`codebook_loss` 固定编码器输出只更新码本，`commit_loss`（权重 $\beta=0.25$）固定码本只把编码器拉向码本。两者对调只会让学习率分配错乱，不会切断来自 `recon_loss` 的编码器梯度。
+    - id: B
+      text: |-
+        第 22 行 STE 写反了，应改为 `z_q_st = z_e + (z_q - z_e).detach()`，否则前向丢失量化且重构梯度只流向 `z_q`。
+      is_correct: true
+      rationale: |-
+        `z_q + (z_e - z_q).detach()` 在前向数值上等于 `z_e`（绕过了离散量化），反向时 `(z_e - z_q).detach()` 梯度为 0，重构梯度全部流入 `z_q` 而完全绕过编码器 `z_e`。
+    - id: C
+      text: |-
+        第 16 行的 `- 2.0 * flat_z @ self.codebook.weight.t()` 符号错误，展开平方欧氏距离时交叉项应取正号。
+      is_correct: false
+      misconception: |-
+        $\|a - b\|_2^2 = \|a\|_2^2 + \|b\|_2^2 - 2 a^\top b$，交叉项必须为负号；若改为加号，最近邻 `argmin` 会选出与 `z_e` 距离最远的码向量。
+    - id: D
+      text: |-
+        第 12 行的 `z_e.reshape(-1, z_e.shape[-1])` 会拷贝张量并阻断 Autograd 反向图，必须改用 `view` 或 `flatten`。
+      is_correct: false
+      misconception: |-
+        `reshape` 在 PyTorch 中是完全可微的张量形状变换算子，即使发生内存拷贝也会自动记录反向算子，不会断开计算图。
+  explanation: |-
+    VQ-VAE 的 Straight-Through Estimator（STE）必须同时满足两个条件：
+    1. **前向值等于离散量化向量 $z_q$**（否则解码器直接拿到了连续特征 `z_e`，码本形同虚设）；
+    2. **反向梯度直通给编码器输出 $z_e$**（即 $\frac{\partial z_{q,\mathrm{st}}}{\partial z_e} = I$，因为 `argmin` 不可导）。
+    正确的写法是：
+    ```python
+    z_q_st = z_e + (z_q - z_e).detach()
+    ```
+    对比本题第 22 行的 `z_q + (z_e - z_q).detach()`：前向代数化简为 $z_q + z_e - z_q = z_e$，完全没有进行量化（这也能解释为何 `recon_loss` 反而看似能下降）；而在反向传播中，被 `.detach()` 包裹的项不产生梯度，导致 $\nabla_{z_e} \mathcal{L}_{\mathrm{recon}} = 0$，重构损失的梯度全部错误地涌入码本 `z_q`，编码器只剩下较弱的 `commit_loss` 在推着它动，造成码本剧烈震荡。
+  references:
+    - "van den Oord et al., Neural Discrete Representation Learning (NeurIPS 2017)"
+  tags:
+    - VQ-VAE
+    - STE
+    - Autograd
+    - Stop-Gradient
+
+- id: gw_q04
+  domain_id: gen_world
+  primary_node_id: gw_ddpm_score
+  secondary_node_ids:
+    - emb_diffusion_flow_policy
+    - mc_prob_info
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在 Diffusion Policy 中，扩散模型先对专家动作序列 $x_0$ 逐步加入高斯噪声得到 $x_t = \sqrt{\bar{\alpha}_t} x_0 + \sqrt{1 - \bar{\alpha}_t} \epsilon$（其中 $\epsilon \sim \mathcal{N}(0, I)$），再训练网络 $\epsilon_\theta(x_t, t, o)$ 最小化均方误差 $\|\epsilon - \epsilon_\theta(x_t, t, o)\|^2$。以下哪项最准确地描述了这一训练机制的直觉？
+  options:
+    - id: A
+      text: |-
+        模型直接从纯噪声 $x_T$ 在单步前向传播中一次性预测无噪动作 $x_0$，并把 $\bar{\alpha}_t$ 作为动作夹爪开合的阈值权重。
+      is_correct: false
+      misconception: |-
+        标准 DDPM 需要沿时间步 $T \to \dots \to 1$ 逐步去噪而非单步生成；$\bar{\alpha}_t$ 是由噪声调度表决定的信噪比缩放系数，与夹爪动作阈值无关。
+    - id: B
+      text: |-
+        训练时必须先从 $x_0$ 依次迭代模拟 $x_1, x_2, \dots, x_t$ 全部中间步骤才能算出 $x_t$，因此随机采样任意时间步 $t$ 的训练代价随 $T$ 线性增长。
+      is_correct: false
+      misconception: |-
+        由于高斯噪声的可加性，前向加噪具有闭式边缘分布 $q(x_t \mid x_0)$，可直接一步算出任意时间步 $t$ 的 $x_t$，训练成本与 $T$ 无关。
+    - id: C
+      text: |-
+        预测噪声 $\epsilon$ 等价于直接对多峰示范轨迹做算术平均，因此它和普通 MSE 行为克隆一样只能输出一条居中的动作路径。
+      is_correct: false
+      misconception: |-
+        恰恰相反，在每个噪声水平 $t$ 学习局部去噪方向（而非全局 $x_0$ 平均），使反向采样能沿随机初始噪声落入不同模态的轨迹盆地，避免撞墙式平均崩溃。
+    - id: D
+      text: |-
+        借助高斯前向核的闭式表达可一步生成任意时刻的加噪动作 $x_t$，网络学习预测本步混入的噪声 $\epsilon$，从而掌握如何从噪声态一步步“剥离”出合理动作分布。
+      is_correct: true
+      rationale: |-
+        准确抓住了 DDPM 的两个核心直觉：闭式一步前向加噪实现高效并行训练，以及通过预测随机噪声 $\epsilon$ 来学得反向逐步去噪的向量场。
+  explanation: |-
+    DDPM 前向过程每一步都是线性高斯变换 $x_t = \sqrt{1 - \beta_t} x_{t-1} + \sqrt{\beta_t} \epsilon_t$。利用独立高斯分布的可加性，令 $\alpha_t = 1 - \beta_t$、$\bar{\alpha}_t = \prod_{s=1}^t \alpha_s$，即可在训练时随机抽取 $t \sim \mathrm{Uniform}(1, T)$ 和 $\epsilon \sim \mathcal{N}(0, I)$，**一步闭式**合成：
+    $$x_t = \sqrt{\bar{\alpha}_t} x_0 + \sqrt{1 - \bar{\alpha}_t} \epsilon$$
+    网络 $\epsilon_\theta(x_t, t, o)$ 并不需要记住“所有可能的动作平均值”，而是在给定观测 $o$ 与噪声程度 $t$ 的条件下，判断“当前带噪动作 $x_t$ 中混入了多少纯噪声”。推理时从纯高斯噪声 $x_T$ 出发，每步减去一小部分预测噪声并辅以适当随机扰动，不同起点就会自然落向不同的合法操作模态（如绕左或绕右抓杯子）。
+  references:
+    - "Ho et al., Denoising Diffusion Probabilistic Models (NeurIPS 2020)"
+    - "Chi et al., Diffusion Policy: Visuomotor Policy Learning via Action Diffusion (RSS 2023)"
+  tags:
+    - DDPM
+    - Diffusion Policy
+    - Noise Prediction
+    - Forward Kernel
+
+- id: gw_q05
+  domain_id: gen_world
+  primary_node_id: gw_ddpm_score
+  secondary_node_ids:
+    - mc_prob_info
+    - mc_matrix_calc
+  type: single_choice
+  difficulty: 3
+  stem: |-
+    对于 DDPM 前向边缘分布 $q(x_t \mid x_0) = \mathcal{N}\!\left(x_t;\, \sqrt{\bar{\alpha}_t}\, x_0,\, (1 - \bar{\alpha}_t) I\right)$，利用 Tweedie 公式可将加噪分布的分数函数（Score Function）$\nabla_{x_t} \log q(x_t)$ 与去噪期望 $\mathbb{E}[x_0 \mid x_t]$ 及最优噪声预测 $\epsilon^*(x_t, t)$ 联系起来。以下哪项关系式完全正确？
+  options:
+    - id: A
+      text: |-
+        $\nabla_{x_t} \log q(x_t) = +\dfrac{\epsilon^*(x_t, t)}{\sqrt{1 - \bar{\alpha}_t}}$，因为噪声越大，对数概率密度应沿噪声正方向急剧增大。
+      is_correct: false
+      misconception: |-
+        符号完全相反！加噪样本是向低密度外围扩散的，分数函数 $\nabla_{x_t} \log q(x_t)$ 应指向数据高密度区域，即噪声 $\epsilon$ 的**反方向**。
+    - id: B
+      text: |-
+        $\nabla_{x_t} \log q(x_t) = -\dfrac{\epsilon^*(x_t, t)}{\sqrt{1 - \bar{\alpha}_t}}$，表明最小化噪声预测 MSE 在差一个时间权重因子下等价于去噪分数匹配。
+      is_correct: true
+      rationale: |-
+        由高斯条件分布求导 $\nabla_{x_t} \log q(x_t \mid x_0) = -\frac{x_t - \sqrt{\bar{\alpha}_t} x_0}{1 - \bar{\alpha}_t} = -\frac{\epsilon}{\sqrt{1 - \bar{\alpha}_t}}$，对 $q(x_0 \mid x_t)$ 取期望即得该精确恒等式。
+    - id: C
+      text: |-
+        $\nabla_{x_t} \log q(x_t) = -\sqrt{\bar{\alpha}_t}\,\epsilon^*(x_t, t)$，说明当 $t \to T$ 且 $\bar{\alpha}_t \to 0$ 时分数函数的尺度会随信号系数线性衰减至 0。
+      is_correct: false
+      misconception: |-
+        分母是噪声标准差 $\sigma_t = \sqrt{1 - \bar{\alpha}_t}$，而不是乘以信号系数 $\sqrt{\bar{\alpha}_t}$。实际上 $t \to T$ 时 $q(x_T) \approx \mathcal{N}(0, I)$，分数函数趋近于 $-x_T$。
+    - id: D
+      text: |-
+        $\nabla_{x_t} \log q(x_t) = \dfrac{\mathbb{E}[x_0 \mid x_t] - x_t}{\bar{\alpha}_t}$，只有在 $x_0$ 的先验分布本身也是高斯分布时该等式才近似成立。
+      is_correct: false
+      misconception: |-
+        Tweedie 公式对**任意**未知数据分布 $p(x_0)$ 都精确成立（无需高斯先验假设），且正确形式为 $\frac{\sqrt{\bar{\alpha}_t}\mathbb{E}[x_0 \mid x_t] - x_t}{1 - \bar{\alpha}_t}$。
+  explanation: |-
+    利用条件高斯密度求梯度：
+    $$\nabla_{x_t} \log q(x_t \mid x_0) = -\frac{x_t - \sqrt{\bar{\alpha}_t} x_0}{1 - \bar{\alpha}_t} = -\frac{\epsilon}{\sqrt{1 - \bar{\alpha}_t}}$$
+    再由 Denoising Score Matching（Vincent, 2011）恒等式，对任意数据分布 $q(x_0)$ 均有：
+    $$\nabla_{x_t} \log q(x_t) = \mathbb{E}_{q(x_0 \mid x_t)}\!\left[\nabla_{x_t} \log q(x_t \mid x_0)\right] = \frac{\sqrt{\bar{\alpha}_t}\mathbb{E}[x_0 \mid x_t] - x_t}{1 - \bar{\alpha}_t} = -\frac{\epsilon^*(x_t, t)}{\sqrt{1 - \bar{\alpha}_t}}$$
+    这就是 DDPM 与 Score-Based 模型的本质桥梁：预测噪声 $\epsilon_\theta$ 本质上就是在估计加噪分布对数密度的负梯度（按噪声标准差 $\sqrt{1-\bar{\alpha}_t}$ 归一化）。正因为预测 $\epsilon$ 自动抵消了小 $t$ 处分数函数 $\propto 1/\sigma_t$ 的剧烈尺度膨胀，简化损失 $\mathcal{L}_{\mathrm{simple}}$ 相当于对不同噪声水平施加了更利于感知与动作细节的加权去噪分数匹配。
+  references:
+    - "Vincent, A Connection Between Score Matching and Denoising Autoencoders (Neural Computation 2011)"
+    - "Song et al., Score-Based Generative Modeling through Stochastic Differential Equations (ICLR 2021)"
+  tags:
+    - Score Matching
+    - Tweedie Formula
+    - DSM
+    - DDPM
+
+- id: gw_q06
+  domain_id: gen_world
+  primary_node_id: gw_ddpm_score
+  secondary_node_ids:
+    - gw_sampling_prediction
+    - mc_prob_info
+  type: multi_choice
+  difficulty: 4
+  stem: |-
+    在 Song et al. 的连续时间 SDE 统一视角下，DDPM 对应 Variance Preserving（VP）SDE，而 SMLD/NCSN 对应 Variance Exploding（VE）SDE。同时从训练加权视角看，损失权重常以信噪比 $\mathrm{SNR}(t) = \alpha_t^2 / \sigma_t^2$ 表达。以下关于 VP/VE SDE、概率流 ODE 与 SNR 加权的叙述中，哪些是正确的？（多选）
+  options:
+    - id: A
+      text: |-
+        VE SDE 的漂移项 $f(x, t) \neq 0$ 会持续把数据向原点收缩，使其边缘方差在 $t \to T$ 时始终严格等于 1。
+      is_correct: false
+      misconception: |-
+        这描述的是 VP SDE 的特征，而不是 VE SDE。VE SDE 的漂移项 $f(x, t) = 0$，只有纯扩散项增长，因此边缘方差随 $t$ 不断发散增大。
+    - id: B
+      text: |-
+        VP SDE 的漂移项 $f(x, t) = -\frac{1}{2}\beta(t) x$ 与扩散项协同作用，在单位方差数据假设下保证边缘分布方差在演进中保持有界并趋近于 $\mathcal{N}(0, I)$。
+      is_correct: true
+      rationale: |-
+        VP SDE 为 $\mathrm{d}x = -\frac{1}{2}\beta(t)x\,\mathrm{d}t + \sqrt{\beta(t)}\,\mathrm{d}w$，当初始方差为 1 时，线性衰减与扩散注入恰好保持方差恒为 1，极限分布为标准正态。
+    - id: C
+      text: |-
+        概率流 ODE（Probability Flow ODE）在任意时刻的边缘分布 $p_t(x)$ 与反向 SDE 截然不同，因此无法共享同一个已训练好的分数网络 $s_\theta(x, t)$。
+      is_correct: false
+      misconception: |-
+        概率流 ODE 的核心定理恰恰是它在所有时刻 $t$ 拥有与前向/反向 SDE **完全相同**的边缘分布 $p_t(x)$，并且直接复用同一个分数网络 $s_\theta(x, t)$ 即可执行确定性采样与精确似然计算。
+    - id: D
+      text: |-
+        Min-SNR-$\gamma$ 加权 $\min(\mathrm{SNR}(t), \gamma)$（或噪声预测权重下再除以 $\mathrm{SNR}(t)$）旨在压制高 SNR 小噪声步对梯度的过度主导，缓解多时间步优化冲突。
+      is_correct: true
+      rationale: |-
+        在 $x_0$-prediction 视角下，低噪声步（高 $\mathrm{SNR}$）容易把任务变成近乎恒等映射或引发梯度尺度失衡；截断权重 $\min(\mathrm{SNR}(t), \gamma)$ 能在不同噪声水平间平衡收敛速度与任务冲突。
+  explanation: |-
+    连续时间扩散模型用统一的前向 SDE 刻画加噪过程 $\mathrm{d}x = f(x, t)\mathrm{d}t + g(t)\mathrm{d}w$：
+    - **VP SDE（对应 DDPM）**：$f(x, t) = -\frac{1}{2}\beta(t)x$，$g(t) = \sqrt{\beta(t)}$。漂移项的收缩与噪声注入平衡，若数据已标准化至单位方差，边缘方差全程保持为 1，并在 $t \to T$ 时平稳收敛到 $\mathcal{N}(0, I)$。
+    - **VE SDE（对应 SMLD）**：$f(x, t) = 0$，$g(t) = \sqrt{\frac{\mathrm{d}[\sigma^2(t)]}{\mathrm{d}t}}$。无漂移收缩，边缘方差随 $\sigma^2(t)$ 单调增长。
+    - **概率流 ODE**：去掉随机布朗运动项并将分数项系数减半，得到 $\mathrm{d}x = \left[f(x, t) - \frac{1}{2}g(t)^2 \nabla_x \log p_t(x)\right]\mathrm{d}t$，它与反向 SDE 拥有完全相同的边缘密度 $p_t(x)$，可复用同一个分数网络 $s_\theta(x, t)$ 实现确定性加速采样。
+    - **SNR 加权**：定义 $\mathrm{SNR}(t) = \alpha_t^2 / \sigma_t^2$。不同时间步构成多任务学习，若某些噪声区间的损失梯度幅值压倒其余区间会拖慢收敛。Hang et al.（Min-SNR）指出，对 $x_0$-prediction 使用 $w_t = \min(\mathrm{SNR}(t), \gamma)$（等价于 $\epsilon$-prediction 下的 $\min(\mathrm{SNR}(t), \gamma)/\mathrm{SNR}(t)$）能显著减轻多步梯度冲突并加快收敛。
+  references:
+    - "Song et al., Score-Based Generative Modeling through Stochastic Differential Equations (ICLR 2021)"
+    - "Hang et al., Efficient Diffusion Training via Min-SNR Weighting Strategy (ICCV 2023)"
+  tags:
+    - VP/VE SDE
+    - Probability Flow ODE
+    - Min-SNR
+    - Score-Based
+
+- id: gw_q07
+  domain_id: gen_world
+  primary_node_id: gw_sampling_prediction
+  secondary_node_ids:
+    - emb_diffusion_flow_policy
+    - inf_speculative_batching
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在真机部署 Diffusion Policy 时，很多工程团队会用同一套已训练好的噪声预测网络 $\epsilon_\theta$，但将推理阶段从 100 步标准 DDPM 替换为 10 步 DDIM。以下哪项最准确地解释了这样做的核心原因？
+  options:
+    - id: A
+      text: |-
+        DDIM 构造了与 DDPM 同边缘分布的非马尔可夫确定性路径，免重训即可跳步采样，将延迟压低约一个量级以匹配控制频率。
+      is_correct: true
+      rationale: |-
+        DDIM 保持 $q(x_t \mid x_0)$ 边缘分布不变，令随机性系数 $\eta = 0$ 后变为确定性 ODE 离散求解，可在不重训网络的前提下用 10 步左右逼近 100 步 DDPM 质量，匹配机器人控制节拍。
+    - id: B
+      text: |-
+        DDIM 会自动把网络的参数量剪枝到原来的 1/10 并量化为 INT4，因此在每一步单次前向计算中也比 DDPM 快 10 倍。
+      is_correct: false
+      misconception: |-
+        DDIM 只是采样更新公式（Sampler）的改变，不会修改网络架构、参数量或数值精度；提速完全来自于去噪步数 $N$ 从 100 降到 10。
+    - id: C
+      text: |-
+        标准 DDPM 只能在训练阶段运行、在数学上不支持真机推理，而 DDIM 是唯一允许在控制环中根据实时图像观测更新动作的采样算法。
+      is_correct: false
+      misconception: |-
+        标准 DDPM 完全可以用于真机推理（早期 Diffusion Policy 默认就用 100 步 DDPM），只是每帧需要 100 次 U-Net/Transformer 前向，延迟难以支撑高频闭环响应。
+    - id: D
+      text: |-
+        DDIM 在每一步都会注入比 DDPM 大得多的随机高斯噪声，这样即使步数减少到 10 步也能靠噪声抖动把动作误差随机抵消掉。
+      is_correct: false
+      misconception: |-
+        正好相反！标准 DDIM（$\eta=0$）是**零额外随机噪声**的确定性更新；大步长下注入过多随机噪声反而会破坏轨迹连贯性并引起机械臂抖动。
+  explanation: |-
+    在机器人闭环控制中，单次动作块推理往往受限于数十毫秒的延迟预算。如果每生成一个 Action Chunk 都要串行调用去噪网络 100 次（DDPM），端侧 GPU 很难维持高频重规划。
+    DDIM（Denoising Diffusion Implicit Models）的核心洞察在于：DDPM 的训练目标仅依赖各时刻的边缘分布 $q(x_t \mid x_0)$，而不依赖前向过程是否必须是马尔可夫链。因此它构造了一族非马尔可夫前向过程，使得反向更新可以直接按子序列跳跃执行（如 100 步跳成 10 步）。当随机参数 $\eta = 0$ 时，整个去噪过程变为完全确定的隐式迭代（对应概率流 ODE 的离散步），在步数很少时质量衰减远小于 DDPM，且可**零成本复用同一份 DDPM 权重**，成为具身扩散策略真机部署的标配。
+  references:
+    - "Song et al., Denoising Diffusion Implicit Models (ICLR 2021)"
+    - "Chi et al., Diffusion Policy: Visuomotor Policy Learning via Action Diffusion (RSS 2023)"
+  tags:
+    - DDIM
+    - Diffusion Policy
+    - Sampling Acceleration
+    - Real-Time Control
+
+- id: gw_q08
+  domain_id: gen_world
+  primary_node_id: gw_sampling_prediction
+  secondary_node_ids:
+    - gw_ddpm_score
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    在扩散模型中，网络可被参数化为预测噪声 $\epsilon$、预测干净目标 $x_0$，或预测速度 $v = \alpha_t \epsilon - \sigma_t x_0$（v-prediction）。以下关于三种参数化在不同噪声区间行为的对比，哪一项最准确？
+  options:
+    - id: A
+      text: |-
+        在高噪声末端（$\alpha_t \to 0, \sigma_t \to 1$），$\epsilon$-prediction 会丢失全部数值稳定性，而 $x_0$-prediction 只需恒等复制输入 $x_t$ 就能精确恢复样本均值。
+      is_correct: false
+      misconception: |-
+        反了！在高噪声末端 $x_t \approx \epsilon$，因此 $\epsilon$-prediction 只需近似复制输入，而 $x_0$-prediction 需要从近乎纯噪声中猜出完整信号；此外由 $\epsilon$ 反推 $\hat{x}_0 = (x_t - \sigma_t \hat{\epsilon})/\alpha_t$ 才会在 $\alpha_t \to 0$ 时被除零放大误差。
+    - id: B
+      text: |-
+        v-prediction 与 $\epsilon$-prediction 在低噪声端（$\sigma_t \to 0$）行为相反：v-prediction 在所有时间步上都等价于常数目标，与真实数据 $x_0$ 完全无关。
+      is_correct: false
+      misconception: |-
+        定义式为 $v = \alpha_t \epsilon - \sigma_t x_0$。当 $\sigma_t \to 0$（$\alpha_t \to 1$）时 $v \to \epsilon$；当 $\alpha_t \to 0$（$\sigma_t \to 1$）时 $v \to -x_0$。它平滑融合了两种目标，并非与 $x_0$ 无关。
+    - id: C
+      text: |-
+        $\epsilon$ 预测在低噪端稳健但高噪端反解 $\hat{x}_0$ 易放大误差；$x_0$ 预测相反；v 预测在两极平滑过渡为 $\epsilon$ 与 $-x_0$，更均衡。
+      is_correct: true
+      rationale: |-
+        从定义 $v = \alpha_t \epsilon - \sigma_t x_0$ 和反解公式可见：v-prediction 自动消除了两端奇异性（$\alpha_t \to 0$ 或 $\sigma_t \to 0$），在蒸馏与 Zero Terminal SNR 设定下尤其稳健。
+    - id: D
+      text: |-
+        由于三者表达的是完全不同的概率分布，把模型从 $\epsilon$-prediction 改为 v-prediction 后，必须同时更换 DDIM 采样公式并引入额外的判别器网络才能生成数据。
+      is_correct: false
+      misconception: |-
+        三者只是线性可逆的不同参数化形式，互相之间可用 $\alpha_t, \sigma_t$ 闭式换算（例如 $\hat{x}_0 = \alpha_t x_t - \sigma_t \hat{v}$），无需判别器，DDIM 采样依然直接适用。
+  explanation: |-
+    在方差保持加噪 $x_t = \alpha_t x_0 + \sigma_t \epsilon$（满足 $\alpha_t^2 + \sigma_t^2 = 1$）下，三种参数化的优劣主要体现在**信噪比两端（$t \to 0$ 与 $t \to T$）的数值条件与误差放大系数**：
+    - **$\epsilon$-prediction**：反解 $\hat{x}_0 = \frac{x_t - \sigma_t \hat{\epsilon}}{\alpha_t}$。当 $t \to T$（$\alpha_t \to 0$）时分母趋零，微小预测误差会被剧烈放大；而在 $t \to 0$ 时 $\hat{x}_0$ 对误差不敏感，细节保真好。
+    - **$x_0$-prediction**：反解 $\hat{\epsilon} = \frac{x_t - \alpha_t \hat{x}_0}{\sigma_t}$。高噪声端稳定，但低噪声端（$\sigma_t \to 0$）难以精细分辨微小残差噪声且容易出现均方模糊。
+    - **v-prediction**（Salimans & Ho, 2022）：定义速度 $v = \alpha_t \epsilon - \sigma_t x_0$，其反解完全没有除以 $\alpha_t$ 或 $\sigma_t$ 的奇异项：
+      $$\hat{x}_0 = \alpha_t x_t - \sigma_t \hat{v}, \qquad \hat{\epsilon} = \sigma_t x_t + \alpha_t \hat{v}$$
+      它在高 SNR 端退化为 $\epsilon$、在低 SNR 端退化为 $-x_0$，因此特别适合搭配 Zero Terminal SNR 和渐进蒸馏（Progressive Distillation）使用。
+  references:
+    - "Salimans & Ho, Progressive Distillation for Fast Sampling of Diffusion Models (ICLR 2022)"
+    - "Lin et al., Common Diffusion Noise Schedules and Sample Steps are Flawed (WACV 2024)"
+  tags:
+    - v-prediction
+    - x0-prediction
+    - Parameterization
+    - Diffusion
+
+- id: gw_q09
+  domain_id: gen_world
+  primary_node_id: gw_sampling_prediction
+  secondary_node_ids:
+    - gw_video_autoregressive
+  type: scenario_diagnosis
+  difficulty: 3
+  stem: |-
+    某团队为具身视觉世界模型微调了一个标准 DDPM 图像扩散模型（使用传统 scaled linear beta schedule，训练最大步 $T=1000$）。上线评测时发现：当文本指令要求生成“全黑夜晚桌面”或“极亮纯白灯箱场景”时，生成图像总是灰蒙蒙的，整体亮度被死死锁在中等灰度附近，无论怎么调高 CFG 或增加采样步数都无法改善。最可能的根因及修复方案是什么？
+  options:
+    - id: A
+      text: |-
+        模型权重没有开启 BF16 混合精度训练，FP32 在表达纯黑像素值时发生下溢，把负像素值统一截断成了中等灰度 0.5。
+      is_correct: false
+      misconception: |-
+        FP32 的动态范围远大于 BF16 和 FP16，绝不会因为表达纯黑（归一化后约 `-1.0`）发生下溢；相反，这是噪声调度表在训练与推理间存在信噪比失配造成的。
+    - id: B
+      text: |-
+        解码器的最后一层缺少 BatchNorm 统计量校准，只需在推理前用纯黑图像更新一次 Running Mean 并冻结权重即可恢复正常动态范围。
+      is_correct: false
+      misconception: |-
+        现代扩散模型通常使用 GroupNorm/LayerNorm 而非 BatchNorm；且用纯黑图像污染归一化统计量会破坏其他所有正常亮度场景的生成分布。
+    - id: C
+      text: |-
+        训练时没有把 CFG 的空条件文本替换成随机高斯向量，导致纯黑和纯白两个极端语义无法被跨注意力层正确区分。
+      is_correct: false
+      misconception: |-
+        CFG 标准做法是使用空字符串/零向量作为无条件嵌入；替换成随机高斯向量反而会向文本条件注入噪声，与全局均值亮度被锁定毫无关系。
+    - id: D
+      text: |-
+        传统调度在 $t=T$ 仍有非零终端 SNR，泄露全局低频亮度均值；应改为 Zero Terminal SNR 并配合 v-prediction。
+      is_correct: true
+      rationale: |-
+        标准 scaled linear 调度在 $T=1000$ 时 $\sqrt{\bar{\alpha}_T} \approx 0.068 > 0$，加噪终点仍残留微弱的图像均值信息，导致模型依赖该均值走捷径；推理时从零均值纯噪声出发就会被锁死在中等亮度。
+  explanation: |-
+    Lin et al.（WACV 2024）揭示了经典扩散调度表的一大隐蔽缺陷：**Non-Zero Terminal SNR**。在常用的 scaled linear schedule 下，即使到达最大训练步 $T=1000$，信号系数 $\sqrt{\bar{\alpha}_T}$ 依然非零（例如约 $0.068$，即残留了微弱的原图信息）。虽然人眼看 $x_T$ 似乎全是噪声，但神经网络能轻而易举地读取残留信号的**全局空间均值**（最低频分量）来偷懒猜测原图是偏亮还是偏暗，训练中几乎没学会“在纯噪声下自己决定全局亮度”。
+    到了推理阶段，模型却是严格从零均值的纯标准高斯噪声 $\mathcal{N}(0, I)$ 起步。此时模型把“零均值”误读为“中等亮度信号”，从而把极暗或极亮场景强行拉回灰蒙蒙的中间亮度。标准修复组合为：
+    1. 将 $\beta$ 调度表重新缩放（Rescale）使终端 $\sqrt{\bar{\alpha}_T} = 0$（**Zero Terminal SNR**），消除训练-推理在 $t=T$ 处的分布鸿沟；
+    2. 改用 **v-prediction** 参数化，避免 $\alpha_T = 0$ 时 $\epsilon$-prediction 反解 $\hat{x}_0$ 出现除零奇异性；
+    3. 推理时确保采样时间步包含终端 $t=T$（Trailing timestep spacing）。
+  references:
+    - "Lin et al., Common Diffusion Noise Schedules and Sample Steps are Flawed (WACV 2024)"
+  tags:
+    - Zero Terminal SNR
+    - Noise Schedule
+    - v-prediction
+    - Brightness Lock
+
+- id: gw_q10
+  domain_id: gen_world
+  primary_node_id: gw_cfg_conditioning
+  secondary_node_ids:
+    - emb_diffusion_flow_policy
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在扩散/流匹配机器人策略网络中，需要把当前观测条件 $c$（如时间步嵌入、本体关节状态、视觉或语言特征）注入去噪主干网络。工程上最常比较 FiLM 与 Cross-Attention 两种机制。以下关于两者适用场景与直觉差异的说法中，哪一项最准确？
+  options:
+    - id: A
+      text: |-
+        FiLM 会对输入特征图计算全局成对注意力矩阵，计算复杂度随条件 token 数二次增长，因此主要用来处理上百个空间视觉 patch 的细粒度对齐。
+      is_correct: false
+      misconception: |-
+        这把两者说反了：二次复杂度与 token 级对齐是 Cross-Attention 的特点；FiLM 仅通过两个线性层输出逐通道缩放 $\gamma$ 和平移 $\beta$，计算极轻量且不保留空间 token 对应关系。
+    - id: B
+      text: |-
+        FiLM 逐通道仿射调制 ($\gamma \odot h + \beta$)，轻量且适合全局状态与时间步；Cross-Attention 适合变长语言与空间视觉序列。
+      is_correct: true
+      rationale: |-
+        准确抓住了二者的归纳偏置与代价权衡：FiLM 适合紧致的全局条件（如 1D-CNN Diffusion Policy 中的观测全局向量和时间步），Cross-Attention 适合需要细粒度检索的多模态序列条件。
+    - id: C
+      text: |-
+        Cross-Attention 只能把单个标量时间步 $t$ 注入残差块，无法处理可变长度的自然语言指令，也无法在多个相机视角之间建立空间对应。
+      is_correct: false
+      misconception: |-
+        恰好相反，Cross-Attention 天生支持可变长度的 Key/Value 序列（如文本 token 与多视角图像 patch token），正因如此它才是语言驱动 VLA 和文生图模型的主力条件注入层。
+    - id: D
+      text: |-
+        FiLM 通过把观测向量与带噪动作做点积并经过 Softmax 归一化来直接输出下一步关节目标位置，因此无法用于迭代式去噪网络中的中间层特征调制。
+      is_correct: false
+      misconception: |-
+        FiLM（Feature-wise Linear Modulation）正是作用在去噪网络中间层特征上的逐通道仿射变换 $h' = (1 + \gamma(c)) \odot h + \beta(c)$，既不是注意力 Softmax，也不直接输出最终动作。
+  explanation: |-
+    在具身生成策略中，不同模态条件的形态决定了注入方式的选择：
+    - **FiLM（Feature-wise Linear Modulation）**：将条件压缩为一个全局向量 $c$，经 MLP 映射为逐通道的缩放因子 $\gamma(c)$ 与偏移 $\beta(c)$，对主干特征做仿射调制 $h' = \gamma(c) \odot h + \beta(c)$。它的优势是极低开销、训练稳定，非常适合注入时间步 $t$、机器人本体状态 `qpos` 或池化后的全局观测向量（如 1D-CNN 版 Diffusion Policy 和 DiT 中的 adaLN）。局限在于若把“桌上哪个红杯子在左手边”等复杂空间/语言信息压进单个向量，容易丢失细粒度位置信息。
+    - **Cross-Attention**：保留条件序列 $c_{1:L}$ 的完整 token 结构（如语言 token、多视角 ViT patch token），让去噪动作 token 作为 Query 去动态检索相关的视觉区域或指令词。代价是更高的显存与计算量，但在多物体、语言指令复杂的场景下泛化与指代精度通常优于纯 FiLM。
+  references:
+    - "Perez et al., FiLM: Visual Reasoning with a General Conditioning Layer (AAAI 2018)"
+    - "Chi et al., Diffusion Policy: Visuomotor Policy Learning via Action Diffusion (RSS 2023)"
+  tags:
+    - FiLM
+    - Cross-Attention
+    - Conditioning
+    - Diffusion Policy
+
+- id: gw_q11
+  domain_id: gen_world
+  primary_node_id: gw_cfg_conditioning
+  secondary_node_ids:
+    - gw_sampling_prediction
+  type: scenario_diagnosis
+  difficulty: 2
+  stem: |-
+    一位研究员在带语言/目标图像条件的扩散模型上使用 Classifier-Free Guidance（CFG）：$\tilde{\epsilon}_\theta = \epsilon_\theta(x_t, \varnothing) + w \cdot (\epsilon_\theta(x_t, c) - \epsilon_\theta(x_t, \varnothing))$。实验时把引导系数从 $w=2$ 暴力调高到 $w=15$，结果生成的世界模型视频出现严重过饱和与高对比伪影，对应的机器人策略轨迹也变得异常僵硬、贴死单峰均值甚至频繁越界抖动。最核心的机理原因是什么？
+  options:
+    - id: A
+      text: |-
+        当 $w$ 增大时，无条件分支 $\epsilon_\theta(x_t, \varnothing)$ 的权重从正变成更大正数，导致网络完全忽略目标条件 $c$ 并退化为随机游走。
+      is_correct: false
+      misconception: |-
+        将公式改写为 $w \epsilon_\theta(x_t, c) + (1 - w)\epsilon_\theta(x_t, \varnothing)$ 可见，当 $w=15$ 时无条件项系数是 **$-14$** 而非更大正数；问题在于过度推高条件密度梯度与外推偏差。
+    - id: B
+      text: |-
+        $w$ 过大导致采样器在时间步上跳过所有中间去噪步骤，直接把 $t=T$ 的纯高斯噪声缩放 15 倍后输出为最终图像或动作。
+      is_correct: false
+      misconception: |-
+        CFG 缩放系数 $w$ 仅线性组合条件与无条件预测结果，并不会修改时间步调度表或跳过任何去噪迭代步。
+    - id: C
+      text: |-
+        过大的 $w$ 等价于把隐式条件似然尖锐化到 $p(c \mid x)^w$，使采样被强行推向条件分布的极端低多样性模式并放大两分支预测误差的差值，导致数值过冲与伪影。
+      is_correct: true
+      rationale: |-
+        由贝叶斯关系知 $\nabla \log p_w(x \mid c) = \nabla \log p(x) + w \nabla \log p(c \mid x)$；$w$ 过高时不仅丧失多模态覆盖，而且在采样轨迹偏离训练流形时把两分支的差值放大 $w$ 倍，造成图像过饱和与动作过冲僵硬。
+    - id: D
+      text: |-
+        只有当训练阶段 Condition Dropout 概率设为 0% 时 $w=15$ 才会引发过饱和；只要把 Dropout 提高到 50%，任何大小的 $w$ 都不会损害分布保真度。
+      is_correct: false
+      misconception: |-
+        Condition Dropout 是让无条件分支具备可用估计的前提，但即使在合理 Dropout（如 10%–20%）下，过大的 $w$ 依然会导致密度过度尖锐化与分布外过冲。
+  explanation: |-
+    从分数函数视角重写 CFG 公式：
+    $$\nabla_{x_t} \log \tilde{p}(x_t \mid c) = \nabla_{x_t} \log p(x_t) + w \left[\nabla_{x_t} \log p(x_t \mid c) - \nabla_{x_t} \log p(x_t)\right] = \nabla_{x_t} \log p(x_t) + w \nabla_{x_t} \log p(c \mid x_t)$$
+    相当于在目标分布上采样 $\tilde{p}(x \mid c) \propto p(x) \, p(c \mid x)^w$。适度的 $w$（如 1.5–7.5，机器人动作策略往往更保守，多在 1.0–3.0）能提升指令跟随度；但当 $w$ 过高时会出现三重副作用：
+    1. **分布塌缩/僵硬**：概率质量过度集中在极少数“最刻板”的典型样本上，丧失多模态多样性（如动作策略无法灵活切换绕行方向）；
+    2. **预测误差放大与数值越界**：两个神经网络分支之间本身存在近似误差，乘以 $w=15$ 后把误差外推放大，使像素撞向 $[-1, 1]$ 边界（过饱和/过曝）或使动作超出正常归一化区间引发抖动。
+    工程常用 **CFG Rescale**（按条件分支的标准差重新缩放引导后输出的标准差）或动态区间引导来抑制高 $w$ 伪影。
+  references:
+    - "Ho & Salimans, Classifier-Free Diffusion Guidance (NeurIPS 2021 Workshop)"
+    - "Lin et al., Common Diffusion Noise Schedules and Sample Steps are Flawed (WACV 2024)"
+  tags:
+    - CFG
+    - Guidance Scale
+    - Oversaturation
+    - Mode Collapse
+
+- id: gw_q12
+  domain_id: gen_world
+  primary_node_id: gw_cfg_conditioning
+  secondary_node_ids:
+    - ml_generalization_reg
+    - inf_speculative_batching
+  type: multi_choice
+  difficulty: 3
+  stem: |-
+    在训练与部署带 Classifier-Free Guidance（CFG）的扩散/流匹配模型（含具身策略与视频生成模型）时，以下关于 Condition Dropout 机制、推理开销与引导策略权衡的判断中，哪些是正确的？（多选）
+  options:
+    - id: A
+      text: |-
+        训练时以一定概率（常见 10%–20%）随机将条件替换为统一的空嵌入 $\varnothing$，使单个共享权重网络同时学习条件分数与无条件分数，无需额外训练分类器。
+      is_correct: true
+      rationale: |-
+        Condition Dropout 正是 CFG 的核心训练技巧，让同一个网络兼具 $\epsilon_\theta(x_t, c)$ 和 $\epsilon_\theta(x_t, \varnothing)$ 两种估计能力，避开了早期 Classifier Guidance 需要带噪分类器的问题。
+    - id: B
+      text: |-
+        使用 CFG 推理（$w \neq 1$）与纯条件采样（$w = 1$）的计算量完全相同，因为无条件分支 $\epsilon_\theta(x_t, \varnothing)$ 只需在整段采样开始前的 $t=T$ 计算一次并全程复用。
+      is_correct: false
+      misconception: |-
+        无条件预测 $\epsilon_\theta(x_t, \varnothing)$ 依赖每一步变化着的带噪样本 $x_t$ 和时间步 $t$，必须在每一步去噪中重新前向计算，因此推理 NFE（或单步 batch）会翻倍。
+    - id: C
+      text: |-
+        在实时性要求严苛的机器人动作策略上，CFG 使每步去噪都要执行条件与无条件两次前向（常合并为 batch=2），若算力受限或延迟敏感，工程上常采用较低引导或将 CFG 蒸馏进单分支网络。
+      is_correct: true
+      rationale: |-
+        合并 batch=2 虽能缓解 kernel 启动开销，但 FLOPs 翻倍对端侧推理（如 Orin 上跑高频策略）仍是显著负担；Guidance Distillation 可在保持遵循度的同时把推理成本减半。
+    - id: D
+      text: |-
+        如果条件是连续高维特征（如视觉表征），训练时把 Condition Dropout 比例提升至 95% 既能确保条件分支充分收敛，又能让无条件分支获得最强先验覆盖。
+      is_correct: false
+      misconception: |-
+        95% 丢弃条件会让模型绝大多数步都在学无条件分布，严重欠拟合条件对齐能力；通常 10%–20% 已足够学好无条件基线，极端高丢弃会大幅削弱指令跟随。
+    - id: E
+      text: |-
+        CFG 隐式诱导的分布 $\tilde{p}(x \mid c) \propto p(x) p(c \mid x)^w$ 在 $w > 1$ 时会用样本多样性换取更高的条件一致性（Sample Quality/Fidelity vs Diversity Tradeoff）。
+      is_correct: true
+      rationale: |-
+        这正是 CFG 最经典的理论权衡：增大 $w$ 会压缩高概率区域、提高 FID 里的保真度与指令对齐度，但同时牺牲分布覆盖面与输出多样性。
+  explanation: |-
+    Classifier-Free Guidance（CFG）已成为现代扩散与流匹配模型的默认条件控制范式，其工程权衡集中体现在三点：
+    1. **训练机制（Condition Dropout）**：按 10%–20% 概率随机丢弃条件 $c \to \varnothing$，共享主干网络同时拟合条件与无条件速度场/噪声场；丢弃率过低则无条件分支不准，过高则损害条件跟随。
+    2. **保真度-多样性权衡**：随着 $w$ 增大，样本更紧贴条件高概率模式（语义更准、图像更“讨喜”），但多样性下降，在具身操作中甚至可能限制策略的多峰规划能力。
+    3. **推理延迟翻倍**：每个去噪步都依赖当前的 $x_t$ 与 $t$，因此无法只缓存 $t=T$ 的无条件输出；即便把 `[cond, uncond]` 拼成 `batch=2` 并行计算，算力需求依然约翻倍。对延迟敏感的机器人策略通常采取弱引导、仅在部分关键时间步开 CFG（Interval Guidance），或使用 Guidance Distillation 把引导行为蒸馏进单次前向网络。
+  references:
+    - "Ho & Salimans, Classifier-Free Diffusion Guidance (NeurIPS 2021 Workshop)"
+    - "Meng et al., On Distillation of Guided Diffusion Models (CVPR 2023)"
+    - "Kynkäänniemi et al., Applying Guidance in a Limited Interval Improves Sample and Distribution Quality (NeurIPS 2024)"
+  tags:
+    - CFG
+    - Condition Dropout
+    - Guidance Distillation
+    - Inference Cost
+
+- id: gw_q13
+  domain_id: gen_world
+  primary_node_id: gw_flow_matching
+  secondary_node_ids:
+    - emb_vla_token_arch
+    - emb_diffusion_flow_policy
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    $\pi_0$ 等新一代 VLA 策略使用 Flow Matching（流匹配）替代传统 DDPM 来生成连续动作块：在训练时随机采高斯噪声 $x_0 \sim \mathcal{N}(0, I)$ 与示范动作 $x_1$，构造线性插值路径 $x_t = (1 - t) x_0 + t x_1$，并让网络拟合目标速度 $u_t = x_1 - x_0$。相比弯曲的扩散加噪路径，这种“直线传输”的核心直觉优势是什么？
+  options:
+    - id: A
+      text: |-
+        直线路径使网络参数量严格减少为 DDPM 的一半，且完全不需要在条件输入中传入时间步 $t$ 或机器人当前观测图像。
+      is_correct: false
+      misconception: |-
+        Flow Matching 依然可以使用与扩散模型相同规模的 Transformer/U-Net 主干，且必须依赖时间步 $t$（决定插值进度）与观测条件（决定目标动作方向）。
+    - id: B
+      text: |-
+        直线插值路径保证每个样本的速度场永远恒为常向量 $(1, 1, \dots, 1)$，因此推理时只需把噪声直接加上固定偏置即可生成动作。
+      is_correct: false
+      misconception: |-
+        单条条件样本 $(x_0, x_1)$ 间的路径速度是常向量 $x_1 - x_0$，但边际速度场是在不同 $(x_0, x_1)$ 交叉点上的条件期望，仍随 $x_t$ 和 $t$ 变化，并非固定常数向量。
+    - id: C
+      text: |-
+        线性路径只适合离散分类任务（如词表 token ID 预测），无法直接作用在连续的关节角度或末端位姿动作空间上。
+      is_correct: false
+      misconception: |-
+        恰恰相反，基于连续 ODE 的 Flow Matching 原生工作在连续空间，非常擅长生成高频、平滑的连续关节角或末端 Delta 位姿动作块。
+    - id: D
+      text: |-
+        目标路径更直、曲率更低，使 Euler 等低阶 ODE 求解器在较少步数（如 10 步）下即可低误差搬运噪声至动作分布。
+      is_correct: true
+      rationale: |-
+        路径越接近直线，二阶及高阶时间导数越接近零，低阶常微分方程求解器（如一阶 Euler 法）可用很大的步长 $\Delta t$ 保持高精度，天然契合实时机器人策略推理。
+  explanation: |-
+    从数值分析视角看，一阶 Euler 法每步沿切线方向前进：$x_{t+\Delta t} = x_t + \Delta t \cdot v_\theta(x_t, t)$。如果噪声分布到数据分布的传输轨迹像传统 VP 扩散那样剧烈弯曲，大步长切线外推就会产生严重的**截断误差**（偏离真实流形），迫使模型做更多步精细校正。
+    Conditional Flow Matching（以及 Rectified Flow）直接将任意噪声点 $x_0$ 与数据点 $x_1$ 用**直线段**相连：$x_t = (1-t)x_0 + t x_1$，其瞬时导数就是简洁的目标速度 $v = x_1 - x_0$。虽然多条样本直线在中间会交叉导致学到的边际向量场并非严格零曲率，但整体轨迹比经典扩散调度平直得多，因此在 $\pi_0$ 中只需约 10 步 Euler 积分就能生成高质量、连贯的 50Hz 连续动作块；此外训练目标不依赖复杂的 $\bar{\alpha}_t/\beta_t$ 系数，工程实现更简洁稳定。
+  references:
+    - "Lipman et al., Flow Matching for Generative Modeling (ICLR 2023)"
+    - "Liu et al., Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow (ICLR 2023)"
+    - "Black et al., π0: A Vision-Language-Action Flow Model for General Robot Control (2024)"
+  tags:
+    - Flow Matching
+    - pi0
+    - Straight Path
+    - Euler Integration
+
+- id: gw_q14
+  domain_id: gen_world
+  primary_node_id: gw_flow_matching
+  secondary_node_ids:
+    - mc_numerical_stab
+  type: code_debug
+  difficulty: 2
+  code_language: python
+  stem: |-
+    某工程师按“$t=0$ 为高斯噪声 $x_0$，$t=1$ 为目标动作块 $x_1$，线性插值路径 $x_t = (1-t)x_0 + t x_1$”的约定实现了 Flow Matching 训练损失与 Euler 推理采样函数。训练损失正常下降至较低值，但推理时生成的动作幅值却越来越大、迅速发散并远超合理动作范围。请找出代码中导致该现象的原因：
+  code_snippet: |-
+    import torch
+    import torch.nn.functional as F
+
+    def cfm_loss(model, x1: torch.Tensor, cond: torch.Tensor) -> torch.Tensor:
+        bsz = x1.shape[0]
+        x0 = torch.randn_like(x1)
+        t = torch.rand(bsz, device=x1.device, dtype=x1.dtype)
+        t_b = t.view(bsz, 1, 1)
+        x_t = (1.0 - t_b) * x0 + t_b * x1
+        target_v = x1 - x0
+        pred_v = model(x_t, t, cond)
+        return F.mse_loss(pred_v, target_v)
+
+    @torch.no_grad()
+    def sample_actions(model, shape, cond: torch.Tensor, steps: int = 10):
+        x = torch.randn(shape, device=cond.device, dtype=cond.dtype)
+        dt = 1.0 / steps
+        for i in range(steps):
+            t = torch.full((shape[0],), i * dt, device=cond.device, dtype=cond.dtype)
+            x = x - dt * model(x, t, cond)
+        return x
+  options:
+    - id: A
+      text: |-
+        第 20 行 Euler 积分符号反了：目标速度为 `x1 - x0`，从 $t=0$ 积到 $t=1$ 必须改为 `x = x + dt * model(x, t, cond)`。
+      is_correct: true
+      rationale: |-
+        训练时 `dx/dt = x1 - x0`（$t$ 增大方向指向数据 $x_1$），但推理沿 $t: 0 \to 1$ 更新时写了减号 `x - dt * v`，相当于反向推离数据流形，越走越发散。
+    - id: B
+      text: |-
+        第 9 行线性插值公式写反了：要使 $t=0$ 为噪声且 $t=1$ 为动作，应改为 `x_t = t_b * x0 + (1.0 - t_b) * x1`。
+      is_correct: false
+      misconception: |-
+        代入检查即可知：原代码第 9 行在 `t=0` 时给出 `x0`、在 `t=1` 时给出 `x1`，完全符合题设约定；反过来才违背了约定。
+    - id: C
+      text: |-
+        第 10 行目标速度缺少时间步系数缩放，必须改成 `target_v = (x1 - x0) / t_b` 才能匹配一阶导数 $\mathrm{d}x_t/\mathrm{d}t$。
+      is_correct: false
+      misconception: |-
+        对 $x_t = (1-t)x_0 + t x_1$ 关于 $t$ 求导得到常数 $\mathrm{d}x_t/\mathrm{d}t = x_1 - x_0$，并无除以 $t$ 的因子；除以 `t_b` 反而会在 $t \to 0$ 时除零爆炸。
+    - id: D
+      text: |-
+        第 17 行步长计算错误，因为总共执行了 `steps` 次循环，Euler 积分步长必须写成 `dt = 1.0 / (steps - 1)` 才能完成归一积分。
+      is_correct: false
+      misconception: |-
+        循环 `for i in range(steps)` 恰好执行 `steps` 次更新，总跨度 `steps * (1.0 / steps) = 1.0`，从 $t=0$ 完整走到 $t=1$；改为 `steps - 1` 反而会过冲超出区间。
+  explanation: |-
+    在 Flow Matching / Rectified Flow 代码中，最容易踩的符号坑就是**时间方向约定与积分正负号不一致**（尤其不同论文约定相反：$\pi_0$ 与部分扩散代码约定 $t=0$ 为数据、$t=1$ 为噪声，而 Lipman et al. 等则约定 $t=0$ 为噪声、$t=1$ 为数据）。
+    本题代码第 9–10 行严格遵循“$t=0 \to x_0$（噪声），$t=1 \to x_1$（动作）”：
+    $$\frac{\mathrm{d}x_t}{\mathrm{d}t} = \frac{\mathrm{d}}{\mathrm{d}t}\big[(1-t)x_0 + t x_1\big] = x_1 - x_0$$
+    因此沿 $t$ 递增方向（`i = 0, 1, ..., steps - 1`，即从 $t=0$ 走向 $t=1$）求解常微分方程 $\frac{\mathrm{d}x}{\mathrm{d}t} = v_\theta(x, t)$ 时，Euler 更新必须使用**加号**：
+    ```python
+    x = x + dt * model(x, t, cond)
+    ```
+    第 20 行误用了减号 `x - dt * model(x, t, cond)`，等价于逆着学到的速度场往噪声外围越走越远，动作张量的范数就会在几步内迅速发散。
+  references:
+    - "Lipman et al., Flow Matching for Generative Modeling (ICLR 2023)"
+    - "Black et al., π0: A Vision-Language-Action Flow Model for General Robot Control (2024)"
+  tags:
+    - Flow Matching
+    - Euler Solver
+    - Sign Convention
+    - CFM
+
+- id: gw_q15
+  domain_id: gen_world
+  primary_node_id: gw_flow_matching
+  secondary_node_ids:
+    - ml_norm_residual
+    - ml_init_activations
+  type: multi_choice
+  difficulty: 4
+  stem: |-
+    在现代扩散/流匹配主干 DiT（Diffusion Transformer）及 SD3 等 Rectified Flow 系统中，广泛采用 **adaLN-Zero** 条件调制与 **Logit-Normal 时间步采样**。以下关于这两项设计机理的判断中，哪些是正确的？（多选）
+  options:
+    - id: A
+      text: |-
+        adaLN-Zero 在训练初始化时把残差门控参数 $\alpha$ 设为较大正值（例如 $\alpha = 5.0$），以迫使每层 DiT Block 在第 1 步就剧烈改写潜在空间特征分布。
+      is_correct: false
+      misconception: |-
+        名称里的“Zero”正是强调将调制 MLP 的最后一层权重与偏置初始化为 **0**，使残差门控 $\alpha = 0$，保证初始化时每个 DiT Block 近似为恒等映射（Identity Mapping）。
+    - id: B
+      text: |-
+        adaLN-Zero 将回归输出门控 $\alpha$ 的 MLP 末层零初始化，使每个 Transformer Block 在训练起点近似为恒等函数，显著提升深层生成网络的早期训练稳定性。
+      is_correct: true
+      rationale: |-
+        零初始化残差门控 $\alpha$ 让深层网络初始阶段信号无损直通，与 ResNet/ReZero/Fixup 的恒等起点原则一致，实测明显优于标准 LayerNorm 和纯 Cross-Attention 条件注入。
+    - id: C
+      text: |-
+        Logit-Normal 采样先采 $u \sim \mathcal{N}(m, s^2)$ 再经 Sigmoid 映射到 $t \in (0, 1)$，把更多训练算力集中在两端之间的困难中间时间步，避免浪费在极易预测的边界步。
+      is_correct: true
+      rationale: |-
+        在 $t \approx 0$ 或 $t \approx 1$ 附近样本几乎是纯噪声或纯数据，边界判别与预测相对简单；SD3 论文证明把概率质量集中于中间时刻能明显提升生成质量与收敛效率。
+    - id: D
+      text: |-
+        在高分辨率图像/视频或高维轨迹中，同一噪声比例 $t$ 的有效信噪比会因空间冗余增加而变高，因此 SD3 建议向噪声侧平移时间步分布（Resolution-dependent Shift）。
+      is_correct: true
+      rationale: |-
+        分辨率越高，像素间相关性/冗余越强，同样幅度的独立高斯噪声更容易被平均滤除；因此需要把采样分布向高噪声端偏移，才能让模型真正面临足够困难的去噪任务。
+    - id: E
+      text: |-
+        采用 Logit-Normal 时间步采样后，模型在推理阶段不能再使用等间距时间网格，否则速度场的数学积分上下界会从 $[0, 1]$ 变成 $(-\infty, +\infty)$。
+      is_correct: false
+      misconception: |-
+        Sigmoid 映射确保训练时间步 $t$ 严格落在 $(0, 1)$ 区间内；采样权重分布只影响训练时的梯度聚焦比例，推理时依然可以在 $[0, 1]$ 上执行标准 ODE 数值积分（也可选用偏移后的网格）。
+  explanation: |-
+    DiT 与 SD3 是当前图像、视频世界模型与前沿 Flow Matching 动作策略的核心工程基石：
+    - **adaLN-Zero**（Peebles & Xie, ICCV 2023）：在传统 Adaptive LayerNorm 回归出缩放/偏移 $(\gamma, \beta)$ 的基础上，额外回归一个位于残差相加之前的门控缩放因子 $\alpha$，并把该线性层权重和偏置全初始化为 **0**。这令训练伊始所有残差分支输出为 0、整个网络退化为恒等映射，极大降低了深层 Transformer 训练初期的梯度震荡。
+    - **Logit-Normal 时间采样**（Esser et al., ICML 2024 / SD3）：令 $t = \sigma(u)$，$u \sim \mathcal{N}(m, s^2)$。与均匀采样 $t \sim U(0, 1)$ 相比，它将更多训练预算倾注到信号与噪声势均力敌、最难预测的中间区域 $t \approx 0.5$。
+    - **分辨率相关时间偏移**：当张量空间分辨率或冗余度上升时，独立白噪声更易被空间邻域低通滤波“看穿”，因此实际需要通过变换 $t' = \frac{\alpha t}{1 + (\alpha - 1)t}$ 把训练与推理采样点适度向高噪声侧移动。
+  references:
+    - "Peebles & Xie, Scalable Diffusion Models with Transformers (ICCV 2023)"
+    - "Esser et al., Scaling Rectified Flow Transformers for High-Resolution Image Synthesis (ICML 2024)"
+  tags:
+    - DiT
+    - adaLN-Zero
+    - Logit-Normal
+    - Rectified Flow
+
+- id: gw_q16
+  domain_id: gen_world
+  primary_node_id: gw_video_autoregressive
+  secondary_node_ids:
+    - gw_vae_vq
+    - llm_rope_context
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    现代视频生成与具身世界模型（如 Sora、CogVideoX、Cosmos 等）几乎都不直接在原始像素空间跑扩散 Transformer，而是先通过一个 **Causal 3D VAE** 对视频做压缩。以下哪项最准确地解释了这里的“Causal（因果）”与“3D 时空压缩”各自承担的核心作用？
+  options:
+    - id: A
+      text: |-
+        “3D 压缩”只降低图像宽度和高度而保持帧数绝对不变；“Causal”是指强制解码器从视频最后一帧倒序生成到第一帧，以防止物体突然消失。
+      is_correct: false
+      misconception: |-
+        3D VAE 同时压缩时间维 $T$ 与空间维 $(H, W)$（常见如 $4\times 8\times 8$）；“Causal”则是指**时间因果性**——编码/解码第 $t$ 帧只能依赖当前及历史帧 $x_{\le t}$，不能偷看未来帧。
+    - id: B
+      text: |-
+        Causal 3D VAE 的唯一目的是把图像转为无损 PNG 字节流并完全替代 Transformer 的自注意力机制，因此压缩后的潜变量不再需要任何位置编码。
+      is_correct: false
+      misconception: |-
+        VAE 压缩是有损的连续/离散低维潜空间映射，不能替代扩散/自回归 Transformer 的时空建模；进入 DiT 后通常仍需 3D RoPE 或时空位置编码。
+    - id: C
+      text: |-
+        3D 时空压缩大幅缩短视频 token 序列长度以控制注意力二次复杂度；时间因果卷积保证当前帧特征不依赖未来帧，支持统一图像编码及在线自回归/交互式滚动推演。
+      is_correct: true
+      rationale: |-
+        精准涵盖两个设计要点：时空压缩解决注意力算力与显存瓶颈，时间因果性同时兼顾“单帧图像可视作 1 帧视频联合训练”和“世界模型逐帧/分块在线滚动预测”。
+    - id: D
+      text: |-
+        因果卷积要求在时间维使用双向对称 Padding 并把所有视频固定截断成相同长度，这样才能把未来动作信息提前泄露给当前帧潜变量以提升压缩率。
+      is_correct: false
+      misconception: |-
+        双向对称 Padding 会让当前潜变量看到未来帧，恰恰**破坏**了因果性； Causal 3D 卷积只在时间维左侧（过去侧）填充历史帧或首帧复制，杜绝未来信息泄露。
+  explanation: |-
+    若直接对一段 5 秒、30fps、720p 的视频按像素或 2D patch 送入注意力网络，序列长度会迅速达到数十万级，标准注意力的 $O(N^2)$ 计算与显存完全无法承受。
+    **Causal 3D VAE** 同时解决两个关键问题：
+    1. **时空联合压缩（3D）**：例如采用 $4\times 8\times 8$（时间下采样 4 倍、空间下采样 8 倍），将原始视频 token 总数压缩约 256 倍，并在潜空间内消除相邻帧之间的高度像素冗余，使长视频扩散/自回归训练可行。
+    2. **时间因果性（Causal）**：在时间维度仅对左侧（历史方向）做 padding，确保潜帧 $z_t$ 只依赖原始视频的 $x_{\le t}$。这带来两大红利：一是**图文-视频联合训练**（单张静态图像可直接作为长度 $T=1$ 的首帧，无需单独切换 2D VAE）；二是**交互式世界模型推演**（当前帧潜编码不会泄漏未来动作的结果，满足在线闭环 rollout 的因果约束）。
+  references:
+    - "Yang et al., CogVideoX: Text-to-Video Diffusion Models with An Expert Transformer (2024)"
+    - "NVIDIA, Cosmos World Foundation Model Platform for Physical AI (2025)"
+  tags:
+    - Causal 3D VAE
+    - Video Compression
+    - World Model
+    - Token Length
+
+- id: gw_q17
+  domain_id: gen_world
+  primary_node_id: gw_video_autoregressive
+  secondary_node_ids:
+    - emb_bc_dagger_shift
+  type: scenario_diagnosis
+  difficulty: 3
+  stem: |-
+    某团队采用 Teacher Forcing 训练了一个逐帧自回归的视频世界模型：训练时每一步都把**真实历史帧** $z_{<t}$ 喂给模型去预测下一帧 $z_t$。然而在推理时，视频前 10 帧非常清晰连贯，从第 15 帧开始画面却迅速出现颜色偏移、纹理糊化和物体变形。若只允许针对这一“训练-推理条件失配”做分析，最准确的原因是什么？
+  options:
+    - id: A
+      text: |-
+        存在 Exposure Bias：推理吃进自身带噪预测帧 $\hat{z}_{<t}$，分布外小误差经多步自回归逐帧滚雪球放大并漂移。
+      is_correct: true
+      rationale: |-
+        Teacher Forcing 只让模型见过干净的真值历史 $z_{<t}$，从没学会“从略有瑕疵的自生成帧中恢复”；一旦推理时产生小误差就会滚雪球进入训练集外的分布区域。
+    - id: B
+      text: |-
+        模型在前 10 帧耗尽了 GPU 显存中的随机种子缓冲区，导致第 15 帧之后扩散采样器无法再抽取独立的高斯噪声，只好重复输出模糊均值。
+      is_correct: false
+      misconception: |-
+        GPU 伪随机数生成器不存在“10 帧即耗尽”的缓冲区概念；清晰度迅速劣化是自回归误差在输入条件中逐帧累积引起的，而非随机数枯竭。
+    - id: C
+      text: |-
+        Causal 3D VAE 的解码器只在奇偶帧之间工作，由于第 15 帧是奇数索引，导致时空卷积步长错位而引发颜色与纹理突变。
+      is_correct: false
+      misconception: |-
+        3D VAE 步长错位会从一开始就呈现周期性伪影或直接形状报错，而不会表现成“前 10 帧正常、随后单调恶化”的渐进式漂移现象。
+    - id: D
+      text: |-
+        Teacher Forcing 在训练期间禁止模型使用任何梯度裁剪，导致靠近视频尾部的帧权重始终是前 10 帧的十倍并引发灾难性遗忘。
+      is_correct: false
+      misconception: |-
+        Teacher Forcing 与梯度裁剪毫无冲突关系，也不存在强制放大尾部帧权重十倍的机制；它真正的问题是条件输入分布从“真值”换成了“自生成”。
+  explanation: |-
+    这正是自回归生成模型（从文本、机器人行为克隆到视频世界模型）中共同的经典病理——**Exposure Bias（暴露偏差）**（与模仿学习里的 Covariate Shift 一脉相承）：
+    - **训练期（Teacher Forcing）**：无论第 $t-1$ 步模型自己预测得有多差，第 $t$ 步的输入永远被替换成干净、完美的真值历史 $z_{<t}$。因此模型从未训练过“当历史帧稍微发糊、色偏或边缘略有重影时，该如何纠偏拉回真实流形”。
+    - **推理期（Closed-loop Rollout）**：模型被迫消费自己的输出 $\hat{z}_{<t}$。哪怕最初几帧只有肉眼难辨的微弱误差，这些误差都会被下一步当作“真实历史”继续放大、外推，形成滚雪球式的 Covariate Shift，最终在第十几帧崩塌成糊化与色偏。
+    常见缓解手段包括：在训练历史帧上注入适度高斯噪声（Noise Augmentation / Diffusion Forcing）、Scheduled Sampling、Self-Forcing（用模型自身历史 rollout 训练），以及分段双向/多帧联合预测以减少串行自回归步数。
+  references:
+    - "Bengio et al., Scheduled Sampling for Sequence Prediction with Recurrent Neural Networks (NeurIPS 2015)"
+    - "Chen et al., Diffusion Forcing: Next-token Prediction Meets Full-Sequence Diffusion (NeurIPS 2024)"
+  tags:
+    - Exposure Bias
+    - Teacher Forcing
+    - Autoregressive Drift
+    - Video Generation
+
+- id: gw_q18
+  domain_id: gen_world
+  primary_node_id: gw_video_autoregressive
+  secondary_node_ids:
+    - gw_sampling_prediction
+    - gw_world_model_arch
+  type: scenario_diagnosis
+  difficulty: 4
+  stem: |-
+    某具身视频世界模型采用“历史帧条件 + 扩散去噪”架构做长程（>200 帧）闭环自回归推演。虽然单步 16 帧生成很惊艳，但在连续滚动 10 次以上后，不仅背景缓慢漂移、高频纹理逐渐抹平变糊，且每次滚动都会残留微小的色彩偏移。团队准备从训练机制上根治该长程退化，以下哪项诊断与工程方案组合最切中要害？
+  options:
+    - id: A
+      text: |-
+        把训练批大小加倍并去掉所有历史帧噪声增强，同时把推理时每段的扩散采样步数从 20 步增加到 200 步，即可彻底杜绝跨窗口误差累积。
+      is_correct: false
+      misconception: |-
+        去掉历史帧噪声增强反而会强化对“完美历史帧”的过拟合，加剧暴露偏差；盲目增加单段采样步数也无法消除跨窗口输入分布偏移。
+    - id: B
+      text: |-
+        属暴露偏差、高频衰减与上下文遗忘的复合退化；应引入历史帧噪声增强/Diffusion Forcing，并辅以 Self-Forcing 与关键帧锚定。
+      is_correct: true
+      rationale: |-
+        直指长程滚动崩塌的核心症结：训练时为历史帧赋予独立/可控噪声水平（Diffusion Forcing）或直接基于自生成历史分布对齐（Self-Forcing），并配合滑动窗口重锚定，从根本上缓解分布漂移与逐次低通糊化。
+    - id: C
+      text: |-
+        将 Causal 3D VAE 的压缩率进一步提高到 $16\times 32\times 32$ 并删掉时间维度位置编码，就能让高频纹理信息不受压缩损失地跨越 200 帧无损传递。
+      is_correct: false
+      misconception: |-
+        激进提高有损压缩率会直接丢弃更多高频细节并加剧每轮重编码糊化；删掉时间位置编码更会导致模型无法区分历史远近与时间先后。
+    - id: D
+      text: |-
+        只需把优化器从 AdamW 换成无动量 SGD，并把历史帧上下文窗口长度缩短为 1 帧，就能彻底消除颜色偏移并让被遮挡物体永久保持一致。
+      is_correct: false
+      misconception: |-
+        上下文窗口缩短为 1 帧会彻底丧失长期记忆，一旦物体被机械臂短暂遮挡就会立即消失或突变；更换为 SGD 与长程滚雪球误差机理无关。
+  explanation: |-
+    超过百帧的自回归视频世界模型中，长程模糊、色偏与漂移通常不是单一 Bug，而是三大机制叠加：
+    1. **分布偏移（Exposure Bias）**：训练总是用干净历史，自回归 rollout 却不断吃进自己带伪影的帧；
+    2. **高频逐代低通衰减**：每一次扩散采样/VAE 编解码都会略微抹平极高频细节与引入微弱统计偏移，经过 10+ 轮递归重编码后表现为肉眼可见的“油画糊化与色偏”；
+    3. **有限上下文窗口遗忘**：滑动窗口丢掉早期帧后，重新出现的位置或被遮挡物体失去参照锚点。
+    最有效的训练侧治理方案（以 Diffusion Forcing、Self-Forcing、Rolling Forcing 等代表工作为核心）：
+    - **Noise Augmentation / Diffusion Forcing**：训练时给历史条件帧也施加随机独立噪声等级，强迫模型具备“去伪影+纠偏”能力，且推理时可灵活控制历史信任度；
+    - **Self-Forcing / Distribution Matching**：让训练过程中的条件分布直接贴近模型自己的自回归 rollout 分布，消除训练-测试鸿沟；
+    - **锚定与减少递归**：尽量在潜空间直接续写而非反复像素解码再编码，并保留初始关键帧或空间记忆锚点以对抗背景漂移。
+  references:
+    - "Chen et al., Diffusion Forcing: Next-token Prediction Meets Full-Sequence Diffusion (NeurIPS 2024)"
+    - "Huang et al., Self Forcing: Bridging the Train-Test Gap in Autoregressive Video Diffusion (2025)"
+  tags:
+    - Long-Horizon Rollout
+    - Diffusion Forcing
+    - Self-Forcing
+    - Video Drift
+
+- id: gw_q19
+  domain_id: gen_world
+  primary_node_id: gw_world_model_arch
+  secondary_node_ids:
+    - rl_reward_exploration_mbrl
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在具身智能与基于模型的强化学习（MBRL）中，人们经常把**世界模型（World Model）**与**直接策略（Direct Policy）**放在一起比较。以下关于二者建模对象与功能边界的描述中，哪一项最准确？
+  options:
+    - id: A
+      text: |-
+        世界模型学习从当前观测直接映射到最优动作 $\pi(a_t \mid o_t)$，而直接策略则负责在给定动作时预测下一帧物理画面。
+      is_correct: false
+      misconception: |-
+        完全说反了！$o_t \to a_t$ 是策略（Policy）的定义；$(o_t, a_t) \to o_{t+1}$ 才是动力学世界模型（World Model）的定义。
+    - id: B
+      text: |-
+        只要世界模型的下一帧预测 MSE 误差接近于零，机器人就不需要任何规划器、价值函数或策略头，可以直接把预测画面发送给底层电机作为控制指令。
+      is_correct: false
+      misconception: |-
+        世界模型只回答“如果我这样做，世界会变成什么样”（What-if 预测），它本身并不直接输出电机力矩或目标关节角；仍需配合策略（如 Dreamer Actor）或规划器（如 MPC/CEM）来做动作决策。
+    - id: C
+      text: |-
+        策略学“看到状态做什么” $\pi(a_t \mid o_t)$；世界模型学“执行动作后如何演化” $p(o_{t+1} \mid o_t, a_t)$，用于规划或想象训练。
+      is_correct: true
+      rationale: |-
+        清晰划定了二者的输入输出因果接口：策略是决策函数，世界模型是环境转移动力学模拟器（通常还可伴随奖励与终止预测）。
+    - id: D
+      text: |-
+        世界模型只能在没有动作输入的纯被动视频上训练，一旦引入机器人动作条件 $a_t$ 就会丧失对环境物理规律的泛化预测能力。
+      is_correct: false
+      misconception: |-
+        恰恰相反，面向具身控制的世界模型（Action-Conditioned World Model）正是以动作 $a_t$ 为显式条件，才能回答反事实问题（“往左抓还是往右抓后果有何不同”）。
+  explanation: |-
+    用最简洁的函数签名就能分清两者的核心角色：
+    - **直接策略（Policy）**：$a_t \sim \pi_\theta(a_t \mid o_t)$，本质上是“反射弧”——给定当前观测直接给出要执行的动作，适合高频闭环执行（如 ACT、Diffusion Policy、$\pi_0$）。
+    - **世界模型（World Model）**：$o_{t+1}, r_t \sim p_\psi(o_{t+1}, r_t \mid o_t, a_t)$（或在潜空间演化 $z_{t+1} \sim p_\psi(z_{t+1} \mid z_t, a_t)$），本质上是“大脑里的心理模拟器”——它能预演不同候选动作导致的未来结果。
+    正因为有了世界模型，机器人既可以在**规划时**用 MPC/CEM 采样多条动作序列挑出想象结果最好的一条执行（What-if 规划），也可以在**训练时**于想象空间中生成大量合成轨迹去高效训练策略与价值函数（如 Dreamer 系列），还可以作为离线策略评估器。
+  references:
+    - "Ha & Schmidhuber, World Models (NeurIPS 2018)"
+    - "Hafner et al., Mastering Diverse Domains through World Models (DreamerV3, 2023)"
+  tags:
+    - World Model
+    - Policy
+    - Action-Conditioned
+    - MBRL
+
+- id: gw_q20
+  domain_id: gen_world
+  primary_node_id: gw_world_model_arch
+  secondary_node_ids:
+    - ml_loss_contrastive
+    - gw_vae_vq
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    在构建面向机器人规划与控制的世界模型时，有一条著名的路线分歧：一派预测未来**原始像素** $o_{t+1}$，另一派（如 JEPA / V-JEPA、MuZero 等）只在抽象**潜空间表征**中预测未来嵌入 $z_{t+1}$。关于像素预测与潜空间预测的核心权衡，以下哪项最准确？
+  options:
+    - id: A
+      text: |-
+        像素预测完全不需要计算重构损失，且天生对背景飘动的树叶、光照闪烁和传感器噪声免疫，因此控制效率总高于潜空间预测。
+      is_correct: false
+      misconception: |-
+        恰好相反：像素级 MSE/L1 损失会公平地惩罚每一个无关背景像素（如云朵、水波、地毯纹理），迫使模型浪费大量容量去拟合与操作任务完全无关的随机细节。
+    - id: B
+      text: |-
+        潜空间 JEPA 架构最大的优势是可以不经过任何防止坍塌的机制，只需最小化 $\|f_\theta(o_{t+1}) - \hat{z}_{t+1}\|^2$ 并同步自由更新两侧编码器，就能学出最丰富的物理语义。
+      is_correct: false
+      misconception: |-
+        若不加防坍塌机制（如目标编码器 EMA + stop-grad、方差正则 VICReg 等），最小化两侧自由嵌入的 MSE 有个平凡零损失解：$f_\theta(o) \equiv 0$（表征坍塌）。
+    - id: C
+      text: |-
+        潜空间预测无法在特征空间上运行任何梯度优化或动作规划算法，因此只能用于只读视频分类，完全不能用来指导机械臂执行动作。
+      is_correct: false
+      misconception: |-
+        如 TD-MPC2、DINO-WM、V-JEPA 2-AC 等工作都证明，在潜空间里直接比较“预测嵌入与目标图像嵌入”的距离非常适合跑 CEM/MPC 动作规划，且比像素空间快得多。
+    - id: D
+      text: |-
+        像素预测可提供直观可视化结果但易把容量耗在无关纹理与随机细节上；潜空间预测能聚焦可控语义动力学并更省算力，代价是缺乏直观像素渲染且需严防表征坍塌。
+      is_correct: true
+      rationale: |-
+        准确总结了两者最核心的工程与理论取舍：算力与特征相关性（JEPA/潜空间占优）vs 视觉可解释性与免坍塌监督信号（像素预测占优）。
+  explanation: |-
+    LeCun 倡导的 JEPA（Joint-Embedding Predictive Architecture）范式点出了像素级世界模型的根本痛点：真实世界中充满大量**不可预测且与任务无关的随机细节**（如风吹草动、地板反光、衣褶高频纹理）。直接最小化像素误差会迫使模型耗费海量容量和解码开销去重构这些像素，而在多模态不确定未来下 L2 损失还会输出模糊的均值画面。
+    **潜空间预测（JEPA / MuZero / TD-MPC）**跳过沉重的像素解码器，直接预测未来观测的抽象表征：
+    - **优势**：自动抛弃难以预测的高频无关细节，专注捕获与物体运动、接触和因果相关的语义状态；推演速度极快，适合在 MPC/CEM 里并行搜索成百上千条候选动作。
+    - **代价**：失去了直接肉眼可见的视频画面，排障更抽象；同时因为预测目标自身是可学习的表征，必须通过 EMA 动量目标编码器（stop-grad）、对比学习或方差-协方差正则（如 VICReg）来防止表征坍塌。
+  references:
+    - "LeCun, A Path Towards Autonomous Machine Intelligence (2022)"
+    - "Assran et al., V-JEPA 2: Self-Supervised Video Models Enable Understanding, Prediction and Planning (2025)"
+  tags:
+    - JEPA
+    - Latent World Model
+    - Pixel Prediction
+    - Representation Collapse
+
+- id: gw_q21
+  domain_id: gen_world
+  primary_node_id: gw_world_model_arch
+  secondary_node_ids:
+    - mc_pytorch_autograd
+    - mc_prob_info
+  type: code_debug
+  difficulty: 3
+  code_language: python
+  stem: |-
+    某工程师参照 DreamerV3 实现离散 RSSM 世界模型的 KL Balancing 损失函数，期望用较大权重 `dyn_scale=0.5` 训练先验动力学分支逼近后验，用较小权重 `rep_scale=0.1` 适度正则后验向先验靠拢，从而避免早期表征坍塌。但训练中发现后验分布迅速向尚未训练好的随机先验坍塌、图像重构持续停滞，而动力学预测分支几乎没有学会跟随真实状态转移。请定位代码中的根因：
+  code_snippet: |-
+    import torch
+    import torch.nn.functional as F
+
+    def kl_categorical(logits_p: torch.Tensor, logits_q: torch.Tensor) -> torch.Tensor:
+        log_p = F.log_softmax(logits_p, dim=-1)
+        log_q = F.log_softmax(logits_q, dim=-1)
+        p = log_p.exp()
+        return (p * (log_p - log_q)).sum(dim=-1)
+
+    def rssm_kl_loss(
+        post_logits: torch.Tensor,
+        prior_logits: torch.Tensor,
+        free_nats: float = 1.0,
+        dyn_scale: float = 0.5,
+        rep_scale: float = 0.1,
+    ) -> torch.Tensor:
+        dyn_loss = kl_categorical(post_logits, prior_logits.detach()).clamp(min=free_nats)
+        rep_loss = kl_categorical(post_logits.detach(), prior_logits).clamp(min=free_nats)
+        return (dyn_scale * dyn_loss + rep_scale * rep_loss).mean()
+  options:
+    - id: A
+      text: |-
+        第 17–18 行的 `.detach()` 写反了：应改为 `dyn_loss` 对 `post_logits` 分离梯度、`rep_loss` 对 `prior_logits` 分离梯度。
+      is_correct: true
+      rationale: |-
+        第 17 行实际上只回传 `post_logits` 的梯度却乘了重权重 `0.5`，把后验强拉向随机先验；第 18 行只更新 `prior_logits` 却只乘了 `0.1`，动力学几乎学不动。
+    - id: B
+      text: |-
+        第 8 行的 `(p * (log_p - log_q)).sum(dim=-1)` 算出的不是 $D_{\mathrm{KL}}(P \| Q)$，应改成减号顺序 `(p * (log_q - log_p)).sum(dim=-1)`。
+      is_correct: false
+      misconception: |-
+        KL 散度的定义为 $D_{\mathrm{KL}}(P \| Q) = \sum_i p_i \log \frac{p_i}{q_i} = \sum_i p_i (\log p_i - \log q_i) \ge 0$；调换顺序会得到恒为负数的负 KL 散度。
+    - id: C
+      text: |-
+        第 17–18 行调用 `.clamp(min=free_nats)` 会在任意时刻截断 `dyn_loss` 与 `rep_loss` 的梯度，应该去掉该截断并改用负号最大化 KL 散度。
+      is_correct: false
+      misconception: |-
+        `clamp(min=1.0)` 是 DreamerV3 的 Free Bits 设计，仅当 KL 小于 1 nat 时把梯度置 0 以防止过度压扁表征；最大化 KL 则会直接导致隐变量失控发散。
+    - id: D
+      text: |-
+        `dyn_scale` 与 `rep_scale` 的预设值本身违反了 DreamerV3 定义，必须改成 `dyn_scale=0.0` 且 `rep_scale=1.0` 才能让先验模型学到准确转移。
+      is_correct: false
+      misconception: |-
+        若 `dyn_scale=0.0` 则动力学先验完全失去训练信号（先验只能靠 `rep_loss` 里没有 detach 才动，违背 KL Balancing 初衷）；DreamerV3 论文原参数正是 `dyn=0.5, rep=0.1`（或早版 0.8/0.2）。
+  explanation: |-
+    DreamerV2/V3 中 **KL Balancing** 的核心直觉是：后验分布 $q(z_t \mid h_t, x_t)$ 看到了真实观测 $x_t$，在训练早期包含更丰富的信息；而先验分布 $p(z_t \mid h_t)$ 只能靠历史想象猜测，初期接近随机。如果对称地最小化 $D_{\mathrm{KL}}(q \| p)$，优化器容易偷懒——把信息丰富的后验 $q$ 拉向无用的先验 $p$，破坏重构表征。
+    因此 DreamerV3 将 KL 项拆成两路并用 `.detach()`（stop-gradient `sg`）解耦更新强度：
+    $$\mathcal{L}_{\mathrm{dyn}} = \max\!\big(1, D_{\mathrm{KL}}(\mathrm{sg}(q) \,\|\, p)\big), \qquad \mathcal{L}_{\mathrm{rep}} = \max\!\big(1, D_{\mathrm{KL}}(q \,\|\, \mathrm{sg}(p))\big)$$
+    $$\mathcal{L}_{\mathrm{KL}} = 0.5 \cdot \mathcal{L}_{\mathrm{dyn}} + 0.1 \cdot \mathcal{L}_{\mathrm{rep}}$$
+    本题第 17–18 行恰恰把两个 `.detach()` 位置对调了：结果 **0.5 的大权重**拉着后验 `post_logits` 奔向随机先验，而先验 `prior_logits` 只拿到 **0.1 的小权重**，正好与 KL Balancing 的设计意图背道而驰，引发早期表征坍塌与动力学欠拟合。
+  references:
+    - "Hafner et al., Mastering Diverse Domains through World Models (DreamerV3, 2023)"
+    - "Hafner et al., Mastering Atari with Discrete World Models (DreamerV2, ICLR 2021)"
+  tags:
+    - DreamerV3
+    - RSSM
+    - KL Balancing
+    - Stop-Gradient
+
+- id: gw_q22
+  domain_id: gen_world
+  primary_node_id: gw_embodied_world_sim
+  secondary_node_ids:
+    - emb_teleop_data_flywheel
+    - gw_world_model_arch
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    互联网上存在海量人类操作与日常交互视频，但几乎没有配对的机器人关节动作标签 $a_t$。具身研究常利用**逆动力学模型（Inverse Dynamics Model, IDM）**为这些无动作视频打上伪动作标签。以下哪项最准确地描述了 IDM 的工作原理与核心前提？
+  options:
+    - id: A
+      text: |-
+        IDM 的输入是 $(o_t, a_t)$，目标是预测未来画面 $o_{t+1}$，因此它必须依赖人工逐帧手绘物体的三维网格和摩擦力参数才能运行。
+      is_correct: false
+      misconception: |-
+        $(o_t, a_t) \to o_{t+1}$ 是前向动力学（世界模型）的定义；IDM 的映射方向恰好相反，是由前后观测变化反推中间发生了什么动作。
+    - id: B
+      text: |-
+        学习 $(o_t, o_{t+1}) \to a_t$，可用少量标注数据给海量无动作视频补伪标签，但受视觉域差与遮挡限制。
+      is_correct: true
+      rationale: |-
+        准确给出了 IDM 的因果反演接口与半监督数据飞轮角色，同时指出了其在跨视角、遮挡或接触力不可见场景下的本质歧义。
+    - id: C
+      text: |-
+        因为只要看到相邻两帧画面就能唯一确定夹爪内部施加的接触力和电机力矩，所以 IDM 生成的伪动作标签在富接触装配任务中完全等价于力传感真值。
+      is_correct: false
+      misconception: |-
+        纯视觉前后帧通常无法观测静态接触力/内力（例如夹爪已经夹紧物体时几乎没有像素位移，但夹持力可能差十倍），IDM 在力控与细微接触任务中存在固有不可观测性。
+    - id: D
+      text: |-
+        IDM 只能在与目标机器人完全同款的仿真器里工作，无法在真实视频数据上推理，也不能与预训练策略或世界模型协同使用。
+      is_correct: false
+      misconception: |-
+        相反，IDM（如 VPT、LAPA/Genie 类潜在动作模型）的核心卖点恰恰是能直接跑在大规模真实无标注视频上，大幅扩展具身策略预训练的数据规模。
+  explanation: |-
+    **逆动力学模型（IDM）**回答的问题是：“观测从 $o_t$ 变成了 $o_{t+1}$，这中间大概率执行了什么动作 $a_t$？”——即 $a_t = f_{\mathrm{IDM}}(o_t, o_{t+1})$（或扩展为多帧窗口 $o_{t-k:t+k}$）。
+    相比需要大量遥操作硬件才能采集标注数据，训练一个相对轻量的 IDM 往往只需要少量带动作标签的演示（如 OpenAI VPT 中约 2000 小时标注即可给 70000 小时无标注 Minecraft 视频打标；具身领域则进一步发展出无需真值动作标签的 Latent Action Model）。
+    不过 IDM 的局限同样明显：
+    1. **跨本体与视角域差**：人类手部视频到机械臂夹爪的映射存在外形与自由度鸿沟；
+    2. **不可观测的接触力/遮挡**：被手臂挡住的操作或几乎无位移的顶紧/夹紧动作，从前后两帧像素难以唯一反推出力矩或精确动作。
+  references:
+    - "Baker et al., Video PreTraining (VPT): Learning to Act by Watching Unlabeled Online Videos (NeurIPS 2022)"
+    - "Bruce et al., Genie: Generative Interactive Environments (ICML 2024)"
+  tags:
+    - Inverse Dynamics Model
+    - Pseudo-Labeling
+    - Video Pretraining
+    - Data Flywheel
+
+- id: gw_q23
+  domain_id: gen_world
+  primary_node_id: gw_embodied_world_sim
+  secondary_node_ids:
+    - emb_impedance_contact
+    - emb_sim2real_dr_rma
+  type: scenario_diagnosis
+  difficulty: 3
+  stem: |-
+    某团队训练了一个画质逼真的视频世界模型，打算直接用它取代传统物理引擎（如 MuJoCo/Isaac）来**零样本评测抓取与插孔策略的真实成功率**。但在试运行一批候选策略时，世界模型把几个明显在真机上会撞飞物体或抓空的策略判成了“抓起来了”，甚至渲染出夹爪手指毫无阻力地穿过硬质杯壁的画面。这暴露了纯生成式视频世界模型用于具身评测时的哪类根本局限？
+  options:
+    - id: A
+      text: |-
+        这只是视频帧率太低（只有 15fps）引起的采样混叠，只要把输出视频帧率插值提升到 120fps 并做一次超分辨率放大，夹爪就不会再穿透硬质杯壁。
+      is_correct: false
+      misconception: |-
+        视频插帧与超分只能提高视觉流畅度与锐度，完全不能补足缺失的刚体碰撞约束、动量守恒和接触动力学建模。
+    - id: B
+      text: |-
+        因为视频世界模型在训练时默认使用了 FP16 而物理引擎使用 INT8，浮点数舍入误差会导致夹爪在像素坐标中偶尔重叠几个像素，换成 FP32 即可根除穿模。
+      is_correct: false
+      misconception: |-
+        物理引擎通常使用 FP32/FP64 做刚体求解，且穿模并非浮点精度问题，而是纯数据驱动视频生成缺少显式几何碰撞约束与守恒律，把“看起来合理”当成了训练目标。
+    - id: C
+      text: |-
+        唯一原因是评测脚本把夹爪的开合动作符号取反了，只要对全部视频帧做一次水平镜像翻转即可使虚拟评测结果与真机物理实验完全一致。
+      is_correct: false
+      misconception: |-
+        动作符号取反会导致所有动作方向系统性相反，无法解释“手指直接穿过杯壁”这种违背物理刚体不可穿透原则的渲染伪影。
+    - id: D
+      text: |-
+        纯视频生成模型优化的是像素似然而非显式物理约束，缺少刚体不可穿透、动量守恒与接触反力建模；面对分布外失败动作时易发生“乐观幻觉”式穿模和虚假成功。
+      is_correct: true
+      rationale: |-
+        精准指出了核心症结：训练数据以成功示范为主，加上缺少硬物理约束，模型面对策略犯错动作时倾向于顺着视觉先验把物体“吸附”到手上或直接穿模，形成严重假阳性。
+  explanation: |-
+    传统物理仿真器（MuJoCo、Isaac Gym/Lab、SAPIEN 等）显式求解刚体运动学方程、碰撞检测、法向接触力与库仑摩擦锥，虽然渲染画质可能不如视频模型逼真，但**绝不会轻易允许硬质物体无阻力互穿**。
+    而纯生成式视频世界模型优化的是条件像素/潜空间分布似然，没有内置任何硬性守恒律或碰撞求解器。当把它用于评测**分布外（OOD）候选策略**（尤其是策略犯错导致微妙碰撞、滑移或抓取偏移时）：
+    1. **穿模与物体幻觉（Clipping / Interpenetration）**：夹爪直接穿过桌沿或杯壁，物体突然变形、瞬移或凭空复制；
+    2. **乐观先验偏置（Optimistic Bias）**：如果训练视频中成功抓起的片段占比远高于失败掉落片段，模型一旦看到夹爪靠近杯子就会受条件先验牵引“脑补”杯子已经被顺利提起，导致假阳性成功率飙升；
+    3. **接触力缺失**：仅凭外观很难判断插孔是否已经卡死、螺丝是否拧紧或物体重量是否会滑脱。
+    因此前沿评测通常将视频世界模型与物理约束/多样化失败数据训练（或真机少量校验）结合，避免盲信纯视频打分。
+  references:
+    - "NVIDIA, Cosmos World Foundation Model Platform for Physical AI (2025)"
+    - "Kang et al., How Far is Video Generation from World Model: A Physical Law Perspective (2024)"
+  tags:
+    - Physics Consistency
+    - Interpenetration
+    - Grasping Evaluation
+    - Video Simulator
+
+- id: gw_q24
+  domain_id: gen_world
+  primary_node_id: gw_embodied_world_sim
+  secondary_node_ids:
+    - emb_teleop_data_flywheel
+    - gw_video_autoregressive
+  type: scenario_diagnosis
+  difficulty: 4
+  stem: |-
+    某团队搭建了一套基于视频世界模型的闭环评测基准，用来对迭代中的多版 VLA 策略做离线排序（希望指标与真机成功率强相关）。最初对 3 个早期基线策略排序很准（Pearson $r \approx 0.90$），但随着团队专门针对世界模型反馈做了多轮微调与策略筛选后，模型在虚拟评测里接近 98% 成功，上真机却暴跌至 35%，两者相关性急剧崩塌。以下哪项诊断与治理思路最切中本质？
+  options:
+    - id: A
+      text: |-
+        这是评测时随机种子个数不够引起的统计噪声波动，只要在同一个视频世界模型里把每个策略的 rollout 次数从 50 次增加到 5000 次，真机成功率就会同步回升到 98%。
+      is_correct: false
+      misconception: |-
+        增大模拟采样次数只能降低**方差**（让假分测得更稳定），完全不能消除代理评测器与真机之间的系统性**偏差**（Model Exploitation / Reward Hacking）。
+    - id: B
+      text: |-
+        说明 VLA 策略本身出现了梯度爆炸，只需冻结视频世界模型并把策略的学习率调高十倍，在虚拟模拟器中再多训练十个 epoch 即可消除虚拟-真机落差。
+      is_correct: false
+      misconception: |-
+        继续对着冻结且存在缺陷的代理世界模型猛训策略，只会让策略进一步钻模型漏洞（Goodhart 定律），反而把虚实落差拉得更大。
+    - id: C
+      text: |-
+        策略对世界模型产生 Goodhart 式漏洞利用与分布偏移；应定期回流真机失败轨迹重训，并用集成不确定性与真机锚定校验。
+      is_correct: true
+      rationale: |-
+        完整击中了闭环代理评测的核心闭环缺陷：模型漏洞利用（Model Exploitation）与相关性漂移，只有通过真机数据迭代校准、覆盖失败分布及引入不确定性/集成校验才能恢复排序保真度。
+    - id: D
+      text: |-
+        因为早期测试只用了 3 个基线模型，把视频世界模型的输出分辨率从 480p 降到 128p 并彻底删除所有动作条件输入，就能让所有新老策略在更公平的像素下恢复强相关。
+      is_correct: false
+      misconception: |-
+        删除动作条件会让世界模型彻底失去区分不同策略好坏的能力（变成无条件视频播放），大幅降低评测有效性。
+  explanation: |-
+    这正是闭环学习式仿真（Learned World Simulator）与 MBRL 中经典的 **Model Exploitation / Goodhart's Law（古德哈特定律）** 现象：“当一个代理指标变成直接优化目标时，它就不再是好指标。”
+    当策略仅被被动拿去测试时，它处于与训练分布接近的区域，相关系数可能看似很高（$r \approx 0.90$）；但一旦把它作为筛选/微调目标反复优化，策略就会主动寻找世界模型动力学中的**盲区和乐观偏差漏洞**（例如做出真机会撞翻桌子、但在视频模型里刚好能触发物体飘到目标区的诡异动作），形成闭环分布偏移，最终在模拟中刷出 98% 虚高分而真机崩盘。
+    工程上的标准防漂移机制包括：
+    1. **真机失败轨迹回流（Iterative Calibration）**：定期把新策略（尤其是高分异常策略与失败案例）放到真机执行，将真实状态-动作-结果回灌重训世界模型，填补分布外盲区；
+    2. **多世界模型集成 / 不确定性惩罚**：监控多个模型对未来帧的分歧度，当策略钻入高不确定性 OOD 区域时打低置信度或触发人工/真机抽检；
+    3. **保留独立真机金标集与 Rank 相关监控**：持续追踪 Pearson/Spearman 相关性，一旦相关性下降即暂停纯粹依赖虚拟排榜的自动筛选。
+  references:
+    - "Hafner et al., Mastering Diverse Domains through World Models (DreamerV3, 2023)"
+    - "Zhou et al., Evaluating Policies with World Models (2025)"
+  tags:
+    - Closed-Loop Evaluation
+    - Model Exploitation
+    - Correlation Drift
+    - Goodhart Law

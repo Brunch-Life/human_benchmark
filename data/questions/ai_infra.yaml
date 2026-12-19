@@ -1,0 +1,1422 @@
+- id: inf_q01
+  domain_id: ai_infra
+  primary_node_id: inf_memory_anatomy
+  secondary_node_ids:
+    - ml_mixed_precision
+    - emb_vla_finetune_grounding
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在单张 GPU 上全参数微调一个具身 VLA 策略时，显存通常由四大块组成：**模型权重（Weights）**、**梯度（Gradients）**、**优化器状态（Optimizer States）**和**前向激活值（Activations）**。当训练刚启动就爆显存（OOM）时，以下关于“调小 `micro_batch_size`、梯度累积（Gradient Accumulation）、开启 Activation Checkpointing（梯度检查点）”各自主要节省哪块显存的判断，哪一项正确？
+  options:
+    - id: A
+      text: |-
+        调小 `micro_batch_size` 与开启梯度累积会等比例缩小模型权重与优化器状态，而 Activation Checkpointing 主要用来压缩反向传播所需的梯度显存。
+      is_correct: false
+      misconception: |-
+        权重、梯度与优化器状态只由模型参数量 $N$ 决定，与 batch size 无关；Activation Checkpointing 节省的也是前向激活值而非梯度张量本身。
+    - id: B
+      text: |-
+        三者主要削减的都是**前向激活值（Activations）**；模型权重、梯度和优化器状态的静态显存只取决于参数量与精度，并不会因调小 batch 或开重计算而下降。
+      is_correct: true
+      rationale: |-
+        激活值随 `batch_size × seq_len × layers` 线性增长，调小 `micro_batch_size`（配合梯度累积保持有效 batch 不变）以及 Activation Checkpointing 均只针对激活值省显存，静态三巨头仍保持不变。
+    - id: C
+      text: |-
+        梯度累积会把每个 micro-batch 的激活值压缩成一份均值张量，因此它能在不减少 `micro_batch_size` 的情况下同时把激活值与优化器状态显存减半。
+      is_correct: false
+      misconception: |-
+        梯度累积是通过多次前反向累加**梯度**来模拟大 batch，每个 micro-batch 仍需独立前向与反向，因此只有在同步调小 `micro_batch_size` 时才能省下激活显存，也绝不会压缩优化器状态。
+    - id: D
+      text: |-
+        开启 Activation Checkpointing 会把全部层权重临时卸载到 CPU 内存并在反向时流式拉回，代价是每次迭代增加约 $2\times$ 的参数 PCIe 拷贝开销。
+      is_correct: false
+      misconception: |-
+        混淆了 Activation Checkpointing（重计算）与 CPU Offload；前者不丢弃权重也不走 PCIe，而是丢弃层内中间激活值并在反向时用已有权重重新做一次前向计算。
+  explanation: |-
+    具身智能初学者微调 VLA 或 Diffusion Policy 时，遇到 OOM 第一件事不是盲目改代码，而是把显存拆成**静态显存**和**动态显存**两本账：
+
+    1. **静态显存（与 batch size 无关，只看参数量 $N$ 与精度）**：
+       - **权重（Weights）**：模型本身的参数张量。
+       - **梯度（Gradients）**：反向传播算出的参数梯度，形状与权重相同。
+       - **优化器状态（Optimizer States）**：例如 AdamW 需保存一阶动量 $m$、二阶矩 $v$，混合精度下还常存 FP32 Master Weights。
+    2. **动态显存（随 `micro_batch_size` 和序列长度/图像帧数增长）**：
+       - **激活值（Activations）**：前向传播时为计算反向梯度而暂存的各层中间输出。多视角相机输入（如 3 路腕部/第三人称图像 + 长历史帧）会让这部分迅速膨胀。
+
+    因此三种最常见救命手段的作用对象非常清晰：
+    - **调小 `micro_batch_size` + 梯度累积**：保持全局有效 batch 不变，单步只存更少样本的激活值；代价是单步算力利用率略降。
+    - **Activation Checkpointing（梯度检查点）**：只保留每个 Transformer Block 的输入激活，丢弃块内中间激活，反向时临时重算一次前向；代价是增加约 $33\%$ 的额外前向 FLOPs。
+    - 若静态三巨头本身就装不下（比如单卡 24 GB 全参微调 7B VLA），调 `batch_size=1` 也救不了，必须改用 **LoRA/冻结视觉塔** 或 **ZeRO/FSDP 切分**。
+  references:
+    - "Chen et al., Training Deep Nets with Sublinear Memory Cost (arXiv:1604.06174)"
+    - "PyTorch Documentation: torch.utils.checkpoint"
+  tags:
+    - memory-anatomy
+    - activation-checkpointing
+    - gradient-accumulation
+    - OOM
+
+- id: inf_q02
+  domain_id: ai_infra
+  primary_node_id: inf_memory_anatomy
+  secondary_node_ids:
+    - ml_mixed_precision
+    - mc_optim_dynamics
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    在标准混合精度训练（AMP + AdamW）中，某 7B 参数规模的 VLA 基座模型（参数量 $N = 7 \times 10^9$）采用 BF16 存储模型权重与梯度，并在优化器中维护 FP32 Master Weights 及 FP32 一阶矩 $m$、二阶矩 $v$（忽略激活值、CUDA Context 与临时缓冲）。按 $1\text{ GB} = 10^9\text{ B}$ 计算，单卡完整存放这些静态状态所需的显存约为多少？
+  options:
+    - id: A
+      text: |-
+        约 56 GB（每参数 $8\text{ B}$，因为混合精度模式下优化器动量与二阶矩均直接按 BF16 存储）。
+      is_correct: false
+      misconception: |-
+        误认为 AdamW 的动量与二阶矩都只用 BF16 且无需 Master Weight；实际上 BF16 尾数仅 7 位，小学习率退火期极易发生更新舍入消失（Swamping），标准实现需保留 FP32 主权重与 $m, v$。
+    - id: B
+      text: |-
+        约 84 GB（每参数 $12\text{ B}$，计入 BF16 权重、BF16 梯度以及 FP32 的 $m$ 与 $v$ 状态）。
+      is_correct: false
+      misconception: |-
+        漏算了每参数 $4\text{ B}$ 的 FP32 Master Weight 副本；在标准 AMP AdamW 中，为避免 `w -= lr * update` 在 BF16 下丢失低位更新量，必须额外维护一份 FP32 主权重。
+    - id: C
+      text: |-
+        约 112 GB（每参数 $16\text{ B}$：含 BF16 权重梯度及 FP32 优化器状态）。
+      is_correct: true
+      rationale: |-
+        BF16 权重 $2\text{ B}$ + BF16 梯度 $2\text{ B}$ + FP32 Master Weight $4\text{ B}$ + FP32 $m$ $4\text{ B}$ + FP32 $v$ $4\text{ B} = 16\text{ B/param}$，$7 \times 10^9 \times 16\text{ B} = 112\text{ GB}$。
+    - id: D
+      text: |-
+        约 140 GB（每参数 $20\text{ B}$，这是所有混合精度 AdamW 全参训练无法压缩的静态理论下界）。
+      is_correct: false
+      misconception: |-
+        混淆了“额外维护 FP32 梯度累加缓冲”（如 Megatron 开启 FP32 梯度累积时约 $18\text{--}20\text{ B/param}$）与本题“BF16 梯度 + FP32 优化器状态”的标准 $16\text{ B/param}$ 账本。
+  explanation: |-
+    混合精度 AdamW 的 **$16\text{ B/param}$ 速算公式**是规划单机/多机显卡预算的起点，按字节逐项拆开即可牢记：
+    - **模型参数（BF16）**：$2\text{ B/param}$
+    - **梯度（BF16）**：$2\text{ B/param}$
+    - **FP32 Master Weights**：$4\text{ B/param}$
+    - **FP32 一阶动量 $m$**：$4\text{ B/param}$
+    - **FP32 二阶矩 $v$**：$4\text{ B/param}$
+
+    总计 $2 + 2 + 4 + 4 + 4 = \mathbf{16\text{ B/param}}$。对 $7\text{B}$ VLA 基座：$7 \times 10^9 \times 16\text{ B} = 112\text{ GB}$（按 $1024^3$ 换算约为 $104.31\text{ GiB}$）。
+
+    这也立刻解释了具身实验里一个高频痛点：**推理 7B VLA 只需要约 14 GB（BF16 权重），为什么在单张 24 GB RTX 4090 或甚至单张 80 GB A100 上都无法直接做全参 AdamW 微调？** 因为仅静态状态就突破 112 GB，尚未计入多相机视觉 token 激活值。工程上若开启 FP32 梯度累积缓冲（如 Megatron 默认项），账本还会升至 $18\text{--}20\text{ B/param}$；因此单卡微调常采用 LoRA/Freeze Backbone，全参训练则必须上 ZeRO/FSDP。
+  references:
+    - "Rajbhandari et al., ZeRO: Memory Optimizations Toward Training Trillion Parameter Models (SC 2020)"
+    - "Micikevicius et al., Mixed Precision Training (ICLR 2018)"
+  tags:
+    - 16B/param
+    - AdamW
+    - mixed-precision
+    - memory-accounting
+
+- id: inf_q03
+  domain_id: ai_infra
+  primary_node_id: inf_memory_anatomy
+  secondary_node_ids:
+    - ml_mixed_precision
+    - inf_dp_zero_fsdp
+    - emb_vla_finetune_grounding
+  type: scenario_diagnosis
+  difficulty: 4
+  stem: |-
+    你在 8×A100 (80 GB) 上使用 FSDP `FULL_SHARD` 全参数微调一个基于 Llama-3 8B（词表大小 $V = 128{,}256$）的具身多模态策略，配置为 `bf16`、`micro_batch_size=4`、多视角图像与指令拼接后总长度 `seq_len=8192`，并且已经对全部 32 层 Transformer DecoderBlock 开启了 `activation_checkpointing`。然而在 `loss.backward()` 之前的损失计算行稳定触发 OOM，报错日志如下：
+
+    ```text
+    torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 15.66 GiB.
+    GPU 0 has a total capacity of 79.15 GiB of which 10.21 GiB is free.
+    Of the allocated memory 61.40 GiB is allocated by PyTorch,
+    and 6.18 GiB is reserved by PyTorch but unallocated.
+    Traceback (most recent call last):
+      File "train.py", line 142, in compute_loss
+        loss = F.cross_entropy(logits.float().view(-1, V), labels.view(-1))
+    ```
+
+    根据日志数字与张量维度，最根本的原因及最有效的修复方案是什么？
+  options:
+    - id: A
+      text: |-
+        `6.18 GiB` 的未分配保留显存说明 CUDA 内存碎片化严重；只需配置 `PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:128` 即可在不修改损失函数代码的情况下完全消除这 `15.66 GiB` 峰值。
+      is_correct: false
+      misconception: |-
+        混淆了内存碎片化与单次超大连续张量分配；即使将 `6.18 GiB` 回收并叠加 `10.21 GiB` 空闲池也仅 `16.39 GiB`，仍无法撑住 `logits.float()` 及其反向/softmax 临时缓冲，必须消除 $(B\cdot S, V)$ 峰值本身。
+    - id: B
+      text: |-
+        `activation_checkpointing` 未对 Attention 生效导致 32 层 $S \times S$ 矩阵常驻显存；将 `use_reentrant=True` 切换为 `False` 并确认启用 FlashAttention 后，LM Head 处的 `15.66 GiB` 分配请求就会消失。
+      is_correct: false
+      misconception: |-
+        错误将栈帧定位在 `F.cross_entropy(logits.float()...)` 的固定维度分配归因于层内重计算失效；切换 `use_reentrant` 或使用 FlashAttention 都不会改变 `logits` 的元素数量 $B \cdot S \cdot V$ 与 FP32 字节宽度。
+    - id: C
+      text: |-
+        FSDP `FULL_SHARD` 未释放前向 `lm_head` 的 AllGather 参数分片；将 `sharding_strategy` 改回 `SHARD_GRAD_OP`（ZeRO-2）可立刻减少 LM Head 计算阶段所需的临时显存峰值。
+      is_correct: false
+      misconception: |-
+        `lm_head` 参数量约 $4096 \times 128256 \approx 0.52\text{B}$，BF16 仅占约 `1 GiB`，远小于 `15.66 GiB`；而且从 `FULL_SHARD` 退回 `SHARD_GRAD_OP` 会让全模型静态权重常驻每卡，显存占用反而大幅上升。
+    - id: D
+      text: |-
+        `logits.float()` 一次性物化约 `15.66 GiB` 的 FP32 张量，叠加原张量与交叉熵缓冲后爆池；应改用 Chunked / Fused Cross-Entropy（如 Liger Kernel 或 Cut Cross-Entropy）。
+      is_correct: true
+      rationale: |-
+        `4 * 8192 * 128256 * 4 / 1024^3 = 15.65625 GiB`，精准匹配报错中的 `15.66 GiB`。层内重计算管不到输出头后的损失函数尖峰，必须分块融合计算。
+  explanation: |-
+    大词表长序列 VLM/VLA 微调中，“激活检查点全开，却在最后一行 `cross_entropy` 炸显存”是极其经典的工程陷阱。先做精确字节核验：
+    - `micro_batch_size=4, seq_len=8192` → 总 token 数 $T = 32{,}768$。
+    - 词表 $V = 128{,}256$ 时，BF16 `logits` 占 $32{,}768 \times 128{,}256 \times 2\text{ B} \approx 7.83\text{ GiB}$。
+    - 代码调用 `logits.float()` 后，FP32 `logits` 单张张量占 $32{,}768 \times 128{,}256 \times 4\text{ B} = 16{,}810{,}770{,}432\text{ B} \approx \mathbf{15.66\text{ GiB}}$，与报错数字分毫不差！
+    - 再加上前/反向同时存在的 BF16 `logits` 与 `log_softmax` 临时张量，峰值轻易突破 `30 GiB`。
+
+    为什么 `activation_checkpointing` 救不了它？因为检查点只管 DecoderBlock **内部**的激活值，而 `logits` 是所有层结束后才生成的输出头张量；并且对具身 VLA（比如动作只占序列最后几十个 token，却对整条多模态序列算大词表 `logits`），如果未先筛出有效 `labels != -100` 的位置就直接送进 `lm_head`，浪费会更加触目惊心。
+
+    工程上的两大直接解法：
+    1. **先切片有效监督位置**：仅对 `labels != -100` 的 token（如文本回答或离散动作 token）执行 `lm_head` 与 `cross_entropy`，跳过大量图像 patch 位置的无用词表投影。
+    2. **Fused Linear Cross-Entropy**（如 Liger Kernel、Apple Cut Cross-Entropy）：按 token 分块在片上 SRAM 内完成 `hidden @ lm_head.T` 与 Online LogSumExp，直接产出标量 loss 与 `d_hidden`，不把完整 $(T, V)$ logits 写回 HBM，可把几十 GiB 压到几十 MiB。
+  references:
+    - "Wijmans et al., Cut Your Losses in Large-Vocabulary Language Models (arXiv:2411.09009)"
+    - "Hsu et al., Liger Kernel: Efficient Triton Kernels for LLM Training (arXiv:2410.10989)"
+  tags:
+    - OOM-diagnosis
+    - cross-entropy
+    - logits-spike
+    - large-vocab
+
+- id: inf_q04
+  domain_id: ai_infra
+  primary_node_id: inf_dp_zero_fsdp
+  secondary_node_ids:
+    - inf_memory_anatomy
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    当你在一台 8 卡服务器上把模仿学习策略的训练脚本从单卡扩展到多卡数据并行时，常见选项有 `torch.nn.DataParallel`（DP）、`DistributedDataParallel`（DDP）和 `FullyShardedDataParallel`（FSDP）。以下关于三者核心定位与差异的直觉描述，哪一项最准确？
+  options:
+    - id: A
+      text: |-
+        DP 受限于单进程 GIL 与主卡瓶颈；DDP 多进程加梯度 `AllReduce` 但每卡存完整状态；FSDP 进一步分片静态状态以通信换显存。
+      is_correct: true
+      rationale: |-
+        DP 已基本被弃用（单进程多线程 + GPU 0 聚合瓶颈）；DDP 每卡维护完整副本适合单卡放得下的策略；FSDP（ZeRO-3 思想）通过分片让大模型也能在多卡全参训练。
+    - id: B
+      text: |-
+        `DataParallel` 相比 `DDP` 最大的优势是支持跨多台机器自动扩展；而 `FSDP` 由于每张卡都保存完整模型和优化器副本，主要用于避免跨卡通信开销，因此速度总比 `DDP` 更快。
+      is_correct: false
+      misconception: |-
+        把三者定位完全说反：`DataParallel` 只能单机单进程使用且瓶颈明显；`FSDP` 恰恰是为了消除完整副本而切分状态，且会引入额外 `AllGather` 通信。
+    - id: C
+      text: |-
+        `DDP` 会把 Transformer 各层切分到不同 GPU 上形成流水线串行执行；`FSDP` 则是让每张卡只跑前向传播、由 GPU 0 统一负责反向传播和参数更新，从而减少通信量。
+      is_correct: false
+      misconception: |-
+        把 `DDP` 与流水线并行（PP）混淆，又把 `FSDP` 误解成集中式 `DataParallel` 参数服务器模式；实际上 `DDP` 和 `FSDP` 都属于数据并行（各卡处理不同 mini-batch）。
+    - id: D
+      text: |-
+        只要把训练代码从 `DDP` 换成 `FSDP`，就能完全消除所有跨卡梯度通信；同时单卡的训练激活值显存也会自动严格除以总卡数 $N$，无需配合 Activation Checkpointing。
+      is_correct: false
+      misconception: |-
+        `FSDP` 比 `DDP` 通信量更多（标准约 $1.5\times$）；而且 `FSDP` 分片的是权重/梯度/优化器等静态状态，每卡处理自己分到的 micro-batch 时激活值仍需独立存储。
+  explanation: |-
+    把机器人策略训练从 1 卡搬到 8 卡服务器时，记住这条演进路线就不会踩坑：
+
+    1. **`nn.DataParallel`（DP，基本淘汰）**：单进程多线程，受 Python GIL 限制；每个 step 都要把参数广播、把各卡输出收集到 GPU 0 算 loss 再聚合梯度，导致 **GPU 0 既显存吃紧又成了吞吐瓶颈**。
+    2. **`DistributedDataParallel`（DDP，单卡装得下时的首选）**：每张卡一个独立进程，规避 GIL；反向传播时使用桶化的 `Ring-AllReduce` 同步梯度，支持通信与计算重叠。缺点是每卡都要完整存一份权重 + 梯度 + 优化器状态（即 $16\text{ B/param}$）。
+    3. **`FSDP`（ZeRO-3 思想，单卡装不下时的救星）**：把权重、梯度、优化器状态全部分片存到 $N$ 张卡上；前向/反向用到哪一层，才临时通过 `AllGather` 凑齐这一层的参数，算完立刻释放。静态显存近似降至 $1/N$，代价是比 DDP 多约 $50\%$ 的集合通信量。
+
+    工程经验：训练小中型策略（如 100M~500M 的 Diffusion Policy / ACT），用 `DDP` 最简单最快；全参微调 3B~7B+ VLA 模型时，则直接上 `FSDP`（或 DeepSpeed ZeRO）。
+  references:
+    - "Li et al., PyTorch Distributed: Experiences on Accelerating Data Parallel Training (VLDB 2020)"
+    - "Zhao et al., PyTorch FSDP: Experiences on Scaling Fully Sharded Data Parallel (VLDB 2023)"
+  tags:
+    - DataParallel
+    - DDP
+    - FSDP
+    - data-parallelism
+
+- id: inf_q05
+  domain_id: ai_infra
+  primary_node_id: inf_dp_zero_fsdp
+  secondary_node_ids:
+    - inf_memory_anatomy
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    在 8 卡 A100（$N = 8$）上全参训练一个 7B 参数 VLA 模型，采用标准混合精度 AdamW（完整静态状态 $16\text{ B/param}$：BF16 权重 $2\text{ B}$ + BF16 梯度 $2\text{ B}$ + FP32 优化器状态 $12\text{ B}$，合计 $112\text{ GB}$）。忽略激活值与分桶缓冲，在 **ZeRO-1、ZeRO-2、ZeRO-3** 三种策略下，每张 GPU 上需要常驻的静态显存分别为多少？
+  options:
+    - id: A
+      text: |-
+        ZeRO-1: $14.0\text{ GB}$；ZeRO-2: $14.0\text{ GB}$；ZeRO-3: $14.0\text{ GB}$（三种阶段均将全部静态显存严格平分到 8 张卡上）。
+      is_correct: false
+      misconception: |-
+        忽略了 ZeRO 三级是**渐进式**切分的：只有 ZeRO-3 才会把模型权重本身也切分到各卡上，ZeRO-1/2 每卡仍保留完整 BF16 权重（甚至 ZeRO-1 还保留完整梯度）。
+    - id: B
+      text: |-
+        ZeRO-1: $38.5\text{ GB}$；ZeRO-2: $26.25\text{ GB}$；ZeRO-3: $14.0\text{ GB}$。
+      is_correct: true
+      rationale: |-
+        ZeRO-1 仅切分优化器状态：$2+2+12/8=5.5\text{ B/param}$ ($38.5\text{ GB}$)；ZeRO-2 再切分梯度：$2+(2+12)/8=3.75\text{ B/param}$ ($26.25\text{ GB}$)；ZeRO-3 全切分：$16/8=2.0\text{ B/param}$ ($14.0\text{ GB}$)。
+    - id: C
+      text: |-
+        ZeRO-1: $56.0\text{ GB}$；ZeRO-2: $28.0\text{ GB}$；ZeRO-3: $14.0\text{ GB}$（每一级 ZeRO 都会让静态总显存严格再减半）。
+      is_correct: false
+      misconception: |-
+        误按“每升一级固定除以 2”记忆；由于 FP32 优化器状态占 $12/16 = 75\%$ 的最大头，ZeRO-1 切分后立刻省下超过 $65\%$ 的静态显存，而不是只减半。
+    - id: D
+      text: |-
+        ZeRO-1: $84.0\text{ GB}$；ZeRO-2: $26.25\text{ GB}$；ZeRO-3: $14.0\text{ GB}$。
+      is_correct: false
+      misconception: |-
+        错算了 ZeRO-1 的切分对象（误以为 ZeRO-1 仅切分 $4\text{ B}$ 的 Master Weight 而未切分 $m$ 和 $v$）；实际上 ZeRO-1（$P_{os}$）切分的是全部 $12\text{ B}$ 优化器状态。
+  explanation: |-
+    ZeRO（Zero Redundancy Optimizer）的精髓非常朴素：**把占静态显存大头、原本每张卡都冗余复制了一份的状态拆给 $N$ 张卡分摊**。以混合精度 AdamW 的 $16\text{ B/param}$ 为基准（$7\text{B}$ 模型，$N = 8$）：
+
+    | 策略 | 切分对象 | 每参数静态字节数 | 7B / 8卡单卡静态显存 |
+    |---|---|---|---|
+    | DDP | 无 | $2 + 2 + 12 = 16\text{ B}$ | $112.0\text{ GB}$ |
+    | **ZeRO-1** ($P_{os}$) | 优化器状态 | $2 + 2 + \frac{12}{8} = 5.5\text{ B}$ | **$38.5\text{ GB}$** |
+    | **ZeRO-2** ($P_{os+g}$) | 优化器 + 梯度 | $2 + \frac{2+12}{8} = 3.75\text{ B}$ | **$26.25\text{ GB}$** |
+    | **ZeRO-3** ($P_{os+g+p}$) | 优化器 + 梯度 + 参数 | $\frac{16}{8} = 2.0\text{ B}$ | **$14.0\text{ GB}$** |
+
+    （注：FSDP 中 `SHARD_GRAD_OP` 对应 ZeRO-2，`FULL_SHARD` 对应 ZeRO-3。）
+
+    对具身训练很实用的判断法：**8 卡 80 GB 机器微调 7B/8B VLA 时，ZeRO-2（`26.25 GB` 静态）往往已经完全装得下，并且相比 DDP 零额外通信量！** 只有当你继续扩到 14B/32B+ 或者单卡显存只有 24 GB/40 GB 时，才需要为了进一步省下那份 $2\text{ B/param}$ 权重而上 ZeRO-3。
+  references:
+    - "Rajbhandari et al., ZeRO: Memory Optimizations Toward Training Trillion Parameter Models (SC 2020)"
+  tags:
+    - ZeRO-1
+    - ZeRO-2
+    - ZeRO-3
+    - memory-sharding
+
+- id: inf_q06
+  domain_id: ai_infra
+  primary_node_id: inf_dp_zero_fsdp
+  secondary_node_ids:
+    - inf_memory_anatomy
+  type: multi_choice
+  difficulty: 3
+  stem: |-
+    使用 PyTorch FSDP（`FULL_SHARD` / ZeRO-3）训练大模型时，设单份完整 BF16 模型参数（或梯度）字节量为 $\Psi$，卡数 $N$ 较大（$\frac{N-1}{N} \approx 1$）。Nsight Systems 时间线显示每层计算间存在明显暴露的 `AllGather` / `ReduceScatter` 通信气泡。以下关于通信总量与重叠优化（Overlap）的说法，哪些是**正确**的？【多选】
+  options:
+    - id: A
+      text: |-
+        关闭 `limit_all_gathers` 并在训练开始前将所有层的参数全部一次性提前 `AllGather` 完，这样不会增加任何 GPU 峰值显存，还能实现全局最优的通信隐藏效果。
+      is_correct: false
+      misconception: |-
+        关闭 `limit_all_gathers` 会让 CPU 一次性排空多层 `AllGather`，导致大量未消费的完整权重同时堆积在显存中引发 OOM，完全背离 ZeRO-3 省显存的初衷。
+    - id: B
+      text: |-
+        按完整 Transformer Block（如 DecoderLayer）粒度做 `auto_wrap_policy`，比把每个独立 `nn.Linear` 单独 wrap 更有利于减少集合通信启动次数，并留出足够的计算窗口来掩盖 `AllGather` 延迟。
+      is_correct: true
+      rationale: |-
+        粗粒度 wrap 减少了小算子高频通信的 kernel launch 与 NCCL 同步开销，使单层前/反向计算时长更容易覆盖下一层的参数预取。
+    - id: C
+      text: |-
+        在标准显存最优实现下（每层前向算完立即释放完整参数），ZeRO-3 / FSDP 每个完整训练步的单卡集合通信总字节量与 DDP 严格相同，均为 $2\Psi$，没有任何额外通信开销。
+      is_correct: false
+      misconception: |-
+        DDP（梯度 `AllReduce`）和 ZeRO-2（梯度 `ReduceScatter` + 参数 `AllGather`）通信量均为 $2\Psi$；但 ZeRO-3 / FSDP 在反向时必须再执行一次参数 `AllGather`，总通信量为 $3\Psi$（$1.5\times$）。
+    - id: D
+      text: |-
+        启用 `forward_prefetch=True` 与 `backward_prefetch=BackwardPrefetch.BACKWARD_PRE`，可在当前 FSDP 单元计算时通过独立通信 CUDA Stream 异步预取下一单元的参数，从而隐藏额外的 `AllGather` 耗时。
+      is_correct: true
+      rationale: |-
+        利用独立 NCCL Stream 与默认 Compute Stream 并发，将下一层参数收集与当前层 MatMul/Attention 计算流水重叠，是 FSDP 逼近 DDP 吞吐的核心机制。
+    - id: E
+      text: |-
+        在每个 FSDP 单元前向结束处显式调用 `torch.cuda.synchronize()` 并关闭预取，可以防止计算核抢占 NCCL 带宽，从而显著提高端到端训练 MFU。
+      is_correct: false
+      misconception: |-
+        强制 Host 同步会彻底打断 GPU 异步流水线和计算-通信重叠，将原本可并行的通信全部序列化暴露在关键路径上，大幅拉低 MFU。
+  explanation: |-
+    理解 FSDP / ZeRO-3 性能调优，核心抓两件事：**通信字节账本**与**双流重叠**。
+
+    1. **通信字节量（每卡每步，忽略 $\frac{N-1}{N}$）**：
+       - `ReduceScatter`（$\Psi$）$= \Psi$，`AllGather`（$\Psi$）$= \Psi$，`Ring-AllReduce`（$\Psi$）$= \text{RS} + \text{AG} = 2\Psi$。
+       - **DDP**：反向一次梯度 `AllReduce` → $\mathbf{2\Psi}$。
+       - **ZeRO-2**：反向梯度 `ReduceScatter`（$\Psi$）+ 更新后参数 `AllGather`（$\Psi$）→ $\mathbf{2\Psi}$（相对 DDP 零额外通信量！）。
+       - **ZeRO-3 / FSDP**：前向逐层参数 `AllGather`（$\Psi$）用完即扔 + 反向逐层再 `AllGather`（$\Psi$）+ 反向梯度 `ReduceScatter`（$\Psi$）→ $\mathbf{3\Psi}$（比 DDP 多 $1.5\times$）。
+    2. **把通信藏进计算里**：
+       - **Wrap 粒度**：切太细（如单个 `Linear`），通信次数爆炸且小算子算得比拉参数还快，根本遮不住；按 **Transformer Block** wrap 是经典平衡点。
+       - **双流异步预取**：`forward_prefetch=True` 与 `BACKWARD_PRE` 会提前在独立通信流上触发下一层的 `AllGather`，避免 Compute Stream 等数据空转。注意保持 `limit_all_gathers=True` 以限制在途未消费权重占用的双缓冲显存，切忌用 `cuda.synchronize()` 打断流水线。
+  references:
+    - "Zhao et al., PyTorch FSDP: Experiences on Scaling Fully Sharded Data Parallel (VLDB 2023)"
+    - "PyTorch Documentation: FSDP BackwardPrefetch & Auto Wrap Policy"
+  tags:
+    - FSDP
+    - ZeRO-3
+    - prefetch
+    - overlap
+    - communication-volume
+
+- id: inf_q07
+  domain_id: ai_infra
+  primary_node_id: inf_3d_parallelism
+  secondary_node_ids:
+    - inf_dp_zero_fsdp
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    当你微调一个参数量巨大的世界模型或 VLM，即便用了 `micro_batch_size=1` 且开启激活重计算，**单张 GPU 仍然放不下哪怕一个完整的 Transformer 层或整套模型**（或纯数据并行通讯效率急剧下降），必须把模型本身拆到多张卡上时，**Tensor Parallelism（TP，张量并行）** 与 **Pipeline Parallelism（PP，流水线并行）** 各自最核心的切分方式是什么？
+  options:
+    - id: A
+      text: |-
+        TP 按样本批次把不同的图像轨迹分给不同 GPU；PP 则把每张图像的 RGB 三个颜色通道拆到三张 GPU 上同步做卷积与注意力。
+      is_correct: false
+      misconception: |-
+        按样本分批是数据并行（DP），而非 TP；PP 也绝不是按 RGB 通道拆图像，而是按网络深度（层/Stage）顺序切分模型。
+    - id: B
+      text: |-
+        TP 与 PP 都不需要切分模型权重，两者只是用不同调度顺序复用梯度累积：TP 先做完所有前向再做反向，PP 则每跑一层就立刻清零该层梯度。
+      is_correct: false
+      misconception: |-
+        混淆了模型并行与优化/调度技巧；若不切分模型权重，单卡放不下的模型在 TP/PP 下依然会 OOM。
+    - id: C
+      text: |-
+        TP 为层内并行，拆单层大矩阵（高频 `AllReduce`）；PP 为层间并行，按深度分 Stage（边界传激活值）。
+      is_correct: true
+      rationale: |-
+        TP 切单层宽度（列/行并行）降低单卡单层峰值显存但每层通信极频繁；PP 切网络深度通过 P2P 传递 Stage 间激活值，通信频次低但会引入流水线气泡（Bubble）。
+    - id: D
+      text: |-
+        TP 按网络深度把前一半层放 GPU 0、后一半层放 GPU 1，完全不需要机内高速互联；PP 则在每个 `Linear` 内部拆分权重矩阵，因此必须严格限制在同一块芯片内。
+      is_correct: false
+      misconception: |-
+        正好把 TP 与 PP 的定义和通信特性彻底写反：按深度切层、适合跨机的是 PP，切层内矩阵、需要高速 NVLink 支撑高频同步的是 TP。
+  explanation: |-
+    遇到“单卡放不下模型”时，记住模型并行的两个正交切刀就能瞬间分清 TP 和 PP：
+
+    - **Tensor Parallelism（TP，层内横向切）**：
+      把同一层的权重矩阵切开，例如 Megatron-LM 把 MLP 的 `up/gate` 按列切、`down` 按行切，Attention 把多头 QKV 均分给各卡。多卡**协同算同一层**，既降低单卡参数显存，也降低单层延迟（对推理同样有用！）。代价是每层前向和反向都需要强同步 `AllReduce`（标准 TP 每层 4 次），对延迟和带宽极度敏感。
+    - **Pipeline Parallelism（PP，层间纵向切）**：
+      把 64 层 Transformer 按深度切成 4 个 Stage（每卡 16 层），像工厂流水线一样把一个 micro-batch 的激活值通过 P2P 点对点通信往下一张卡传。通信频率和带宽需求远低于 TP，代价是如果不精细排布微批次，首尾会产生 GPU 空转等待（**Pipeline Bubble**）。
+
+    口诀：**TP 切宽度（层内并行，要高速 NVLink），PP 切深度（层间并行，可跨节点 IB）**。
+  references:
+    - "Shoeybi et al., Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism (arXiv:1909.08053)"
+    - "Huang et al., GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism (NeurIPS 2019)"
+  tags:
+    - tensor-parallel
+    - pipeline-parallel
+    - 3D-parallelism
+
+- id: inf_q08
+  domain_id: ai_infra
+  primary_node_id: inf_3d_parallelism
+  secondary_node_ids:
+    - inf_dp_zero_fsdp
+  type: scenario_diagnosis
+  difficulty: 3
+  stem: |-
+    某团队使用纯流水线并行（PP）训练一个 32B 多模态基座：阶段数 $p = 8$，每个全局步切分为 $m = 32$ 个 micro-batches。先用朴素 **GPipe** 调度时，发现 Stage 0 经常在反向开始前触发激活值 OOM，且流水线利用率不理想；团队随后探讨切换为 **1F1B** 以及每卡 $v = 2$ 个虚拟阶段的 **Interleaved 1F1B**。忽略各阶段计算不均衡与 P2P 通信开销，按 **Bubble 占总壁钟时间（total wall-clock time）的比例**计算，以下哪项诊断与数字最准确？
+  options:
+    - id: A
+      text: |-
+        标准 1F1B 与 GPipe 的 Bubble 占比均为 $\frac{7}{39} \approx 17.95\%$，但其将激活峰值从 $O(m)$ 压至 $O(p)$；Interleaved 1F1B（$v=2$）才把 Bubble 降至 $\frac{7}{71} \approx 9.86\%$。
+      is_correct: true
+      rationale: |-
+        标准 1F1B 仅提前调度反向以尽早释放激活值，Bubble 总时长仍为 $(p-1)t$（占总时间 $\frac{p-1}{m+p-1}=\frac{7}{39}$）；Interleaved 1F1B 将单块耗时缩至 $t/v$，Bubble 占比降至 $\frac{p-1}{vm+p-1}=\frac{7}{71}$。
+    - id: B
+      text: |-
+        只要把 GPipe 换成标准 **1F1B**（不开启 Interleaved），总 Bubble 占比就能直接从 $\frac{7}{32} \approx 21.88\%$ 减半到 $\frac{7}{64} \approx 10.94\%$，同时各阶段激活显存峰值保持 $O(m)$ 不变。
+      is_correct: false
+      misconception: |-
+        同时犯了两个常见错误：一是把 Bubble/纯计算时间 $\frac{p-1}{m}$ 当成了占总壁钟时间的比例 $\frac{p-1}{m+p-1}$；二是把标准 1F1B（降显存不降气泡）和 Interleaved 1F1B（降气泡）的特性张冠李戴。
+    - id: C
+      text: |-
+        **Interleaved 1F1B（$v=2$）** 只会降低每张卡的激活显存峰值，并不会改变流水线总 Bubble 时长，因此它与 GPipe、标准 1F1B 的 Bubble 占比都恒为 $\frac{7}{39} \approx 17.95\%$。
+      is_correct: false
+      misconception: |-
+        低估了 Interleaved 1F1B 的调度收益；每张卡持有 $v$ 个非连续虚拟阶段使每个 micro-batch 提前绕回并缩短了 warmup/cooldown 单元长度，直接将气泡时间缩至原来的 $1/v$（代价是 P2P 通信量放大 $v$ 倍）。
+    - id: D
+      text: |-
+        朴素 GPipe 之所以在 Stage 0 发生 OOM，是因为 Stage 0 必须同时保留全部 $p=8$ 个阶段的参数权重副本；只要将 $m$ 从 $32$ 增大到 $64$，既能消除 OOM 又能让 GPipe 的 Bubble 占比上升到约 $35\%$。
+      is_correct: false
+      misconception: |-
+        GPipe 每个 Stage 只放自己那部分层权重，Stage 0 爆显存是因为它最早做前向、最晚做反向，必须同时囤积全部 $m$ 个 micro-batch 的激活值；增大 $m$ 会让激活显存更炸（且反而降低 Bubble 占比）。
+  explanation: |-
+    面试和工程排障里非常容易混淆 **GPipe → 标准 1F1B → Interleaved 1F1B** 各自到底改了什么！用单 micro-batch 单物理阶段前+反耗时 $t = t_F + t_B$ 做一次严格对照：
+
+    1. **朴素 GPipe**：把全部 $m$ 个 micro-batch 的前向跑完，再统一跑 $m$ 个反向。
+       - Stage 0 要一直憋着全部 $m$ 份激活值到最后一个反向结束，激活峰值 $O(m)$，极易 OOM！
+       - 首尾启动+排空气泡 $T_{\text{bubble}} = (p - 1)t$，总壁钟时间 $T_{\text{total}} = (m + p - 1)t$。
+       - Bubble 占总时间比例：$\frac{p - 1}{m + p - 1} = \frac{7}{32 + 7} = \frac{7}{39} \approx \mathbf{17.95\%}$。
+    2. **标准 1F1B（One Forward One Backward）**：进入稳态后每跑 1 个前向立刻跑 1 个最早完成的反向，算完马上释放它的激活值。
+       - **激活峰值**：从 $O(m)$ 降到 $O(p)$（Stage 0 最多只需在飞 $p$ 个 micro-batch，直接治好本例 OOM！）。
+       - **Bubble 占比**：首尾填充与排空总气泡仍是 $(p-1)t$，因此与 GPipe **完全一样**，仍是 $\frac{7}{39} \approx 17.95\%$！（很多人误以为标准 1F1B 砍了气泡，其实它砍的是**显存**。）
+    3. **Interleaved 1F1B（每卡 $v$ 个非连续 virtual stages）**：
+       - 单块虚拟 stage 耗时缩为 $t/v$，气泡缩为 $(p-1)t/v$，Bubble 占总时间比例降至 $\frac{(p-1)/v}{m + (p-1)/v} = \frac{p-1}{vm + p - 1} = \frac{7}{64 + 7} = \frac{7}{71} \approx \mathbf{9.86\%}$。代价是相邻卡间的 P2P 激活通信量放大为 $v$ 倍。
+  references:
+    - "Narayanan et al., Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM (SC 2021)"
+    - "Harlap et al., PipeDream: Fast and Efficient Pipeline Parallel DNN Training (SOSP 2018)"
+  tags:
+    - pipeline-parallelism
+    - GPipe
+    - 1F1B
+    - interleaved-1F1B
+    - bubble-fraction
+
+- id: inf_q09
+  domain_id: ai_infra
+  primary_node_id: inf_3d_parallelism
+  secondary_node_ids:
+    - llm_attention_variants
+    - inf_dp_zero_fsdp
+  type: multi_choice
+  difficulty: 4
+  stem: |-
+    在多节点集群上用 3D/4D 并行（TP + SP + PP + CP）训练超长多视角视频-动作模型时，以下关于**硬件拓扑映射**、**Sequence Parallelism（SP）通信/显存特性**与 **Context Parallelism（CP）负载均衡**的判断，哪些是**正确**的？【多选】
+  options:
+    - id: A
+      text: |-
+        在标准 Megatron-LM TP（无 SP）中，每层 Transformer（含 Attention 与 MLP）前向和反向各执行 2 次 `AllReduce`（合计每层 4 次）；由于同步极其频繁，TP 通常应优先局限在单机高速 NVLink/NVSwitch 域内。
+      is_correct: true
+      rationale: |-
+        Attention 的 `o_proj` 与 MLP 的 `down_proj`（均为 RowParallel）各触发 1 次前向 `AllReduce`，对应输入梯度在反向各触发 1 次，延迟敏感必须走机内 NVLink。
+    - id: B
+      text: |-
+        部署拓扑应优先将 TP 跨节点放在 InfiniBand/RoCE 网络上，而将 PP 严格限制在单机 NVLink 内，因为 PP 在每个阶段边界的激活传输频率远高于 TP 的层内同步频率。
+      is_correct: false
+      misconception: |-
+        完全颠倒了拓扑映射原则：通信频率与带宽需求通常是 $\text{TP} > \text{CP} \approx \text{DP/FSDP} > \text{PP}$，因此 TP 放机内 NVLink、PP 跨节点走 IB/RoCE。
+    - id: C
+      text: |-
+        在 TP 上开启 Sequence Parallelism（SP）会将 LayerNorm/RMSNorm 与 Dropout 等非并行区域激活沿序列维切分；每层原 4 次 `AllReduce` 被等量拆为 4 次 `AllGather` 与 4 次 `ReduceScatter`，理想环形算法下总通信字节量保持不变。
+      is_correct: true
+      rationale: |-
+        1 次 `AllReduce` 数学上等价于 1 次 `ReduceScatter` + 1 次 `AllGather`。SP 并未减少总通信字节数，其核心收益是将激活显存降至 $1/\text{TP}$。
+    - id: D
+      text: |-
+        开启 Megatron TP + SP 后，每层总通信字节量相比纯 TP 会严格减半，这是 SP 在不节省任何激活显存的前提下仍能大幅提速的根本原因。
+      is_correct: false
+      misconception: |-
+        混淆了“算子拆分”与“字节减半”；SP 总通信字节量与纯 TP 相同，真正省下来的是原本在各卡重复保存的 RMSNorm/Dropout/Residual 激活显存。
+    - id: E
+      text: |-
+        使用 Context Parallelism（CP / Ring Attention）训练超长**因果掩码（Causal Mask）**序列时，按连续顺序块均分会导致严重负载不均衡；采用 Zig-Zag 首尾对称配对切分可让各卡有效 Attention FLOPs 均衡。
+      is_correct: true
+      rationale: |-
+        因果下三角掩码使尾部 Query 块的计算量远大于首部块；将第 $i$ 块与第 $2P-1-i$ 块配对到同一张卡（Zig-Zag），可令每卡下三角有效面积严格相等。
+  explanation: |-
+    超长上下文 3D/4D 并行设计的第一原则是：**让最频繁、最怕延迟的通信待在最快的互连线上，并消除木桶短板卡**。
+
+    1. **拓扑层级映射**：通信敏感度排序为 $\text{TP} > \text{CP} \approx \text{DP/FSDP} > \text{PP}$。因此 TP（常取 2/4/8）严格绑定**机内 NVLink/NVSwitch**，而 PP（只在 Stage 边界发 P2P 激活）与 DP/FSDP 负责**跨机 IB/RoCE**。
+    2. **TP + SP 的等价拆解**：标准 Megatron TP 每层有 4 次 `AllReduce`（前向 2、反向 2）。SP 把每个 `AllReduce` 拆成 `ReduceScatter` + `AllGather`（总通信字节量**严格不变**），并把中间的 RMSNorm/Residual/Dropout 放到沿序列维切分（$S / \text{TP}$）的域里计算，免费将这部分激活显存压到 $1/\text{TP}$。
+    3. **CP（Ring Attention）因果均衡**：如果把长度为 $N$ 的序列按顺序连续切给 $P$ 张卡，最后一张卡要和全部历史 KV 做注意力，第一张卡只需和自己做，形成严重木桶效应。**Zig-Zag 切分**将序列切成 $2P$ 块，第 $i$ 张卡拿头尾对称的第 $i$ 块和第 $2P-1-i$ 块，每卡有效 FLOPs 完全拉平！
+  references:
+    - "Korthikanti et al., Reducing Activation Recomputation in Large Transformer Models (MLSys 2023)"
+    - "Liu et al., Ring Attention with Blockwise Transformers for Near-Infinite Context (ICLR 2024)"
+    - "Dubey et al., The Llama 3 Herd of Models (2024)"
+  tags:
+    - 3D-parallelism
+    - NVLink
+    - sequence-parallel
+    - context-parallel
+    - zig-zag
+
+- id: inf_q10
+  domain_id: ai_infra
+  primary_node_id: inf_roofline_kvcache
+  secondary_node_ids:
+    - emb_vla_token_arch
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    用 Roofline 模型分析基于自回归 Transformer 的 LLM / VLA 推理时，通常把一次请求拆成 **Prefill（预填充，一次处理整段 Prompt + 图像 Tokens）** 与 **Decode（自回归解码，每步只新生成 1 个 Token）** 两个阶段。当 `batch_size=1`（典型单机机器人实时控制场景）时，两者最本质的硬件瓶颈差异是什么？
+  options:
+    - id: A
+      text: |-
+        Prefill 因为没有使用 KV Cache 所以主要受限于网络通信延迟；Decode 因为直接复用 KV Cache，所以能瞬间打满 $100\%$ 的 GPU Tensor Core 浮点算力。
+      is_correct: false
+      misconception: |-
+        单卡推理不存在网络通信主导 Prefill；Decode 每步只算 1 个 token 却要把全模型权重从 HBM 读一遍，算力利用率极低（常常不到 $1\%$）。
+    - id: B
+      text: |-
+        Prefill 和 Decode 在 `batch_size=1` 下都是彻底的 Compute-bound（算力受限），只要把 GPU 换成 FP8/INT8 算力更高的卡、不改显存带宽，Decode 速度就能严格按算力比例翻倍。
+      is_correct: false
+      misconception: |-
+        忽略了 Decode 阶段“算得少、搬得多”的访存本质；若显存带宽不变，单纯堆高 Tensor Core 算力对单流 Decode 几乎没有帮助。
+    - id: C
+      text: |-
+        Decode 因为是逐 token 串行执行所以受限于 CPU 的 Python 词表查找；而 Prefill 一次并行读入太多 token，所以它比 Decode 更加严重地受限于 HBM 显存带宽。
+      is_correct: false
+      misconception: |-
+        刚好把算力与带宽瓶颈写反：Prefill 一次并行处理成百上千 token，权重读取一次被大量 token 复用，算术强度很高；反而是 Decode 才严重卡在显存带宽。
+    - id: D
+      text: |-
+        Prefill 并行算多 token、权重复用高，偏 **Compute-bound**；Decode 每次算 1 token 却要重读全权重与 KV，偏 **Memory-bandwidth-bound**。
+      is_correct: true
+      rationale: |-
+        算术强度 $I = \text{FLOPs} / \text{Bytes}$：Prefill 权重只读一次却算 $T$ 个 token（$I \approx T$）；$B=1$ Decode 同样读完整权重却只算 1 个 token（$I \approx 1$），远低于 GPU 拐点。
+  explanation: |-
+    **Prefill Compute-bound vs Decode Memory-bandwidth-bound** 是整个 AI Infra 推理优化的“总纲”，理解它只需要算一个最简单的比值——**算术强度（Arithmetic Intensity, FLOP/Byte）**：
+
+    假设某 BF16 线性层权重为 $W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}$，本步并行处理 $T$ 个 token：
+    - 浮点计算量：$\approx 2 T d_{\text{in}} d_{\text{out}}\text{ FLOPs}$
+    - 读取权重字节数（BF16 每参数 2 B）：$\approx 2 d_{\text{in}} d_{\text{out}}\text{ Bytes}$
+    - 算术强度：$I \approx \frac{2 T d_{\text{in}} d_{\text{out}}}{2 d_{\text{in}} d_{\text{out}}} = \mathbf{T\text{ FLOP/Byte}}$
+
+    对比 H100 SXM5 的硬件拐点（Ridge Point）：$I^* = \frac{989\text{ TFLOP/s}}{3.35\text{ TB/s}} \approx \mathbf{295\text{ FLOP/Byte}}$：
+    - **Prefill**：一次吃进多视角图像 + 文本（比如 $T = 1000+$ tokens），轻松越过拐点，GPU 忙于矩阵乘（**Compute-bound**）。
+    - **Decode（`batch=1`）**：每吐出 1 个动作 token，$T = 1$，算术强度仅 $\sim 1\text{ FLOP/Byte}$，理论算力利用率不到 $0.4\%$！GPU 99% 的时间都在等 HBM/LPDDR5 把权重搬过来（**Memory-bandwidth-bound**）。
+
+    这也直接解释了为什么自回归离散 VLA（如 OpenVLA 逐 token 生成 7 维动作）在端侧卡延迟，而像 **W4A16 权重量化** 减少一半/四分之三权重搬运就能立竿见影加快 Decode。
+  references:
+    - "Williams et al., Roofline: An Insightful Visual Performance Model for Multicore Architectures (CACM 2009)"
+    - "Pope et al., Efficiently Scaling Transformer Inference (MLSys 2023)"
+  tags:
+    - roofline
+    - prefill-vs-decode
+    - arithmetic-intensity
+
+- id: inf_q11
+  domain_id: ai_infra
+  primary_node_id: inf_roofline_kvcache
+  secondary_node_ids:
+    - llm_vlm_agents
+    - emb_vla_token_arch
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    在具身 VLA 推理中，某 8B 模型的 KV Cache 参数为：层数 $L = 32$、KV 头数 $n_{kv} = 8$、单头维度 $d_h = 128$，以 BF16（$2\text{ B}$/元素）存储（即单 token 需 $128\text{ KiB}$ KV Cache）。如果将观测从**“1 路相机 × 1 帧”（256 视觉 tokens + 256 文本/状态 tokens = 512 tokens）**升级为**“4 路相机 × 4 帧历史”（4096 视觉 tokens + 256 文本/状态 tokens = 4352 tokens）**，在并发 `batch_size=16` 条请求时，多出来的视觉历史 tokens 大约额外吞掉了多少 KV Cache 显存（按 $1\text{ GiB} = 1024^3\text{ B}$）？
+  options:
+    - id: A
+      text: |-
+        约 $0.47\text{ GiB}$（因为视觉 tokens 只在编码器内部使用一次，进入语言主干后不会像文本 token 那样写入 KV Cache）。
+      is_correct: false
+      misconception: |-
+        把视觉 tokens 的 KV 存储行为误解为不入缓存；在主流 VLM/VLA 架构（如 PaliGemma / OpenVLA / π0）中，投影后的视觉 tokens 与文本 tokens 拼接在同一序列里，**同样会写入每层 KV Cache**。
+    - id: B
+      text: |-
+        约 $7.5\text{ GiB}$（新增 $3840$ 个视觉 tokens/请求，在 $B=16$ 下 KV Cache 暴涨至原来的 $8.5\times$）。
+      is_correct: true
+      rationale: |-
+        新增 $4096 - 256 = 3840$ tokens/请求，总计增加 $3840 \times 16 = 61{,}440$ tokens，乘以 $128\text{ KiB/token} = 7.5\text{ GiB}$（总 KV 从 $1\text{ GiB}$ 升至 $8.5\text{ GiB}$）。
+    - id: C
+      text: |-
+        约 $1.0\text{ GiB}$（由于 `n_kv = 8` 且文本长度未变，总 KV Cache 只会随序列长度平方根增长而略微增加）。
+      is_correct: false
+      misconception: |-
+        KV Cache 显存严格与**序列总长度 $S$ 呈线性正比**（而非 $\sqrt{S}$ 或常数），总 token 数从 512 升至 4352 直接放大了 $8.5\times$。
+    - id: D
+      text: |-
+        约 $30.0\text{ GiB}$（因为每新增一个视觉 token 除了 K/V 外，还必须额外为每层存储完整 $4 \times 4$ 的注意力得分矩阵到 KV Cache）。
+      is_correct: false
+      misconception: |-
+        混淆了注意力临时得分矩阵与 KV Cache；KV Cache 仅保存每个 token 对应的 K 与 V 向量，其大小是 $\Theta(S)$ 而非 $\Theta(S^2)$，这里多乘了 4 倍。
+  explanation: |-
+    多视角 + 多历史帧是具身模型（VLA / World Model）最隐蔽的**序列长度炸弹**：你可能只加了几路腕部相机和 4 帧历史，语言指令一个字没变，KV Cache 和 Prefill 延迟却悄悄飙升了近十倍！
+
+    直接按本题数字核算：
+    - 每 token 的 BF16 KV Cache 字节数：
+      $$2\text{ (K/V)} \times 32 \times 8 \times 128 \times 2\text{ B} = 2^{17}\text{ B} = 128\text{ KiB/token}$$
+    - 升级前（1 视角 × 1 帧，$S_1 = 512$）：
+      $$512 \times 128\text{ KiB} \times 16 = 1\text{ GiB}$$
+    - 升级后（4 视角 × 4 帧，$S_2 = 4352$）：
+      $$4352 \times 128\text{ KiB} \times 16 = 8.5\text{ GiB}$$
+    - **纯新增视觉历史开销**：$(4352 - 512) = 3840$ tokens/请求 → $3840 \times 16 \times 128\text{ KiB} = \mathbf{7.5\text{ GiB}}$（刚好是升级前的 $7.5$ 倍增量，总容量变成 **$8.5\times$**）！
+
+    而且在 `batch=1` 的真机闭环部署中，即使显存装得下这几百 MiB，**Prefill 计算量**和 **Decode 每步扫描的历史 KV 访存量**也同步暴增。这也是为什么具身 VLA 部署中经常要做 **Token Merging / Spatial Pooling（把每帧 256~576 tokens 压到 64 个）**、**Prefix Caching** 或**滑动窗口**。
+  references:
+    - "Kwon et al., Efficient Memory Management for Large Language Model Serving with PagedAttention (SOSP 2023)"
+    - "Black et al., π0: A Vision-Language-Action Flow Model for General Robot Control (2024)"
+  tags:
+    - KV-cache
+    - multi-camera
+    - visual-tokens
+    - memory-formula
+
+- id: inf_q12
+  domain_id: ai_infra
+  primary_node_id: inf_roofline_kvcache
+  secondary_node_ids:
+    - llm_attention_variants
+    - inf_memory_anatomy
+  type: single_choice
+  difficulty: 3
+  stem: |-
+    以一个 $L = 32$ 层、Query 头数 $n_q = 32$、单头维度 $d_h = 128$ 的模型在并发 $B = 16$、序列长度 $S = 8192$、BF16（$2\text{ B}$/元素）下推理为例，对比三种注意力架构的 **KV Cache 总显存**（按 $1\text{ GiB} = 1024^3\text{ B}$）：
+    - **MHA**：$n_{kv} = 32$
+    - **GQA**：$n_{kv} = 8$（分组比 $4:1$）
+    - **MLA（DeepSeek 风格）**：每层每 token 仅缓存压缩潜向量 $d_c = 512$ 与解耦 RoPE Key $d_h^R = 64$（合计 $576$ 个 BF16 元素）
+
+    三者所需的 KV Cache 总显存精确值分别为多少？
+  options:
+    - id: A
+      text: |-
+        MHA: $64\text{ GiB}$；GQA: $16\text{ GiB}$；MLA: $16\text{ GiB}$（MLA 与 $4:1$ GQA 压缩率相同，只是降低了 Q 投影参数量）。
+      is_correct: false
+      misconception: |-
+        低估了 MLA 的压缩率：本例 GQA 每层每 token 存 $2 \times 8 \times 128 = 2048$ 个 BF16 元素，而 MLA 仅存 $512 + 64 = 576$ 个 BF16 元素，仍能比 GQA 再压缩约 $3.56\times$。
+    - id: B
+      text: |-
+        MHA: $32\text{ GiB}$；GQA: $8\text{ GiB}$；MLA: $2.25\text{ GiB}$。
+      is_correct: false
+      misconception: |-
+        全部少算了一个因子 2（要么把 BF16 当作 $1\text{ B}$ 的 FP8/INT8，要么在 MHA/GQA 计算中漏了同时存储 K 和 V 两份张量，并在 MLA 上误用了同样的减半系数）。
+    - id: C
+      text: |-
+        MHA: $64\text{ GiB}$；GQA: $16\text{ GiB}$；MLA: $4.5\text{ GiB}$。
+      is_correct: true
+      rationale: |-
+        每 token 每层：MHA 为 $2\times 32\times 128\times 2 = 16384\text{ B}$（总 $64\text{ GiB}$）；GQA 为 $4096\text{ B}$（总 $16\text{ GiB}$）；MLA 为 $(512+64)\times 2 = 1152\text{ B}$（总 $16 \times \frac{1152}{4096} = 4.5\text{ GiB}$）。
+    - id: D
+      text: |-
+        MHA: $64\text{ GiB}$；GQA: $32\text{ GiB}$；MLA: $9.0\text{ GiB}$。
+      is_correct: false
+      misconception: |-
+        误将 GQA 的 $4:1$ 分组比只对 Key 生效而未共享 Value（实际上 K 与 V 都只有 $n_{kv}=8$ 个头），同时对 MLA 也错误地乘了额外的因子 2（$c^{KV}$ 已是 K、V 联合压缩向量，不必再存两份）。
+  explanation: |-
+    KV Cache 容量规划的通用公式务必刻进肌肉记忆：
+    $$\text{Mem}_{\text{KV}}^{\text{MHA/GQA}} = 2 \times L \times n_{kv} \times d_h \times b_{\text{elem}} \times B \times S$$
+    而 **MLA（Multi-Head Latent Attention）** 不再分别缓存多头 K 和 V，而是联合低秩压缩进一个共享潜向量 $c_t^{KV} \in \mathbb{R}^{d_c}$，再拼一小段解耦位置编码的 $k_t^R \in \mathbb{R}^{d_h^R}$：
+    $$\text{Mem}_{\text{KV}}^{\text{MLA}} = L \times (d_c + d_h^R) \times b_{\text{elem}} \times B \times S$$
+    （注意：**不再乘开头的 2**，因为 $c_t^{KV}$ 已经同时编码了 K 与 V！）
+
+    代入 $L=32, B=16, S=8192, b_{\text{elem}}=2\text{ B}$（即 $L \cdot B \cdot S \cdot b_{\text{elem}} = 2^5 \cdot 2^4 \cdot 2^{13} \cdot 2^1 = 2^{23}\text{ B} = 8\text{ MiB}$）：
+    - **MHA**（每层每 token $2 \times 32 \times 128 = 8192$ 元素）：$8192 \times 8\text{ MiB} = \mathbf{64\text{ GiB}}$
+    - **GQA**（$2 \times 8 \times 128 = 2048$ 元素）：$2048 \times 8\text{ MiB} = \mathbf{16\text{ GiB}}$（省 $4\times$）
+    - **MLA**（$512 + 64 = 576$ 元素）：$576 \times 8\text{ MiB} = \mathbf{4.5\text{ GiB}}$（比 GQA 再省 $3.56\times$，比 MHA 省 **$14.2\times$**！）
+
+    在长上下文、多并发视频/VLA 服务中，MLA 或 GQA + FP8 KV Cache 不仅省显存，更直接把 Decode 阶段的 HBM 带宽读取压低数倍。
+  references:
+    - "Ainslie et al., GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints (EMNLP 2023)"
+    - "DeepSeek-AI, DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model (2024)"
+  tags:
+    - KV-cache
+    - GQA
+    - MLA
+    - memory-compression
+
+- id: inf_q13
+  domain_id: ai_infra
+  primary_node_id: inf_flash_attention
+  secondary_node_ids:
+    - mc_tensor_broadcast_attention
+    - inf_roofline_kvcache
+  type: single_choice
+  difficulty: 2
+  stem: |-
+    当你把长序列（如多帧多视角视频 token，$N = 16{,}384$）喂入朴素 PyTorch 实现的 `softmax(Q @ K.T / sqrt(d)) @ V` 时，往往直接触发 OOM；但切换到 `F.scaled_dot_product_attention`（底层走 **FlashAttention**）后，显存立刻大幅下降且计算结果保持**数学精确等价**。其最核心的直觉原理是什么？
+  options:
+    - id: A
+      text: |-
+        将 $Q, K, V$ 分块搬入片上 SRAM 并配合 Online Softmax 累积，全程不在 HBM 物化 $N \times N$ 矩阵，显存降至 $O(N)$。
+      is_correct: true
+      rationale: |-
+        朴素注意力必须把 $N \times N$ 的 $S$ 与 $P$ 矩阵写回 HBM；FlashAttention 融合并分块计算，只往 HBM 写回最终输出 $O$ 和每行统计量（logsumexp），彻底消除 $O(N^2)$ 显存。
+    - id: B
+      text: |-
+        FlashAttention 只计算每个 token 周围固定窗口内的局部注意力并直接将远距离权重置零，通过稀疏近似把显存从 $O(N^2)$ 降至 $O(N)$。
+      is_correct: false
+      misconception: |-
+        混淆了稀疏/滑窗注意力（如 Sliding Window）与 FlashAttention；标准 FlashAttention 是**严格精确（Exact）**的全注意力，不会丢弃远距离 token 交互。
+    - id: C
+      text: |-
+        FlashAttention 将 $K, V$ 矩阵通过低秩随机特征投影压缩为固定小维度再做乘积，从而消除了矩阵乘法并改变了注意力的数学定义。
+      is_correct: false
+      misconception: |-
+        混淆了 Linear Attention / Performer 等核函数近似方法与 FlashAttention；后者不改变数学定义也不做低秩压缩，只重构了 GPU 内存层次上的计算调度。
+    - id: D
+      text: |-
+        FlashAttention 只是把标准注意力里的 `softmax` 从 FP32 降到 INT4 存在 HBM 里，让完整的 $N \times N$ 矩阵体积缩为 $1/8$，因此依然受限于 $O(N^2)$ 显存渐近增长。
+      is_correct: false
+      misconception: |-
+        FlashAttention 的本质是**完全不把 $N \times N$ 注意力权重矩阵落盘到 HBM**，而不是量化存储它；事实上其累加器在寄存器/SRAM 中仍常保持 FP32 以确保数值稳定。
+  explanation: |-
+    先算一笔震撼的显存账：对多帧视频输入 $N = 16{,}384$、头数 $H = 32$、batch $B = 1$、BF16（$2\text{ B}$）：
+    - 单层完整的 $N \times N$ 注意力矩阵（$S$ 与 $P$）就需要 $1 \times 32 \times 16384^2 \times 2\text{ B} = \mathbf{16\text{ GiB}}$（而且反向还要再保留 $P$ 甚至 `dropout` mask）！
+
+    **为什么朴素注意力又炸显存又慢？** 因为 PyTorch 分三步独立发射算子：`matmul` → 写 $N \times N$ 回 HBM → `softmax` 读再写 $N \times N$ → `matmul(P, V)` 再读 $N \times N$。GPU 算力早算完了，全耗在来回搬运这张巨型临时表上。
+
+    **FlashAttention 的核心魔术**只靠两块积木：
+    1. **Tiling（分块）**：把 $Q, K, V$ 切成能塞进 GPU 片上高速 **SRAM** 的小块，在片上一次性做完 `QK^T`、`softmax` 和 `PV`（算子融合），算完就把小块注意力权重扔掉，**绝不写入慢速 HBM**。
+    2. **Online Softmax**：分块算 softmax 时无法提前看到整行最大值和分母，于是一边遍历新的 KV 块、一边动态修正最大值 $m$ 并重缩放之前的累加结果，最终得到与全局标准 softmax **数学完全等价**的输出！
+  references:
+    - "Dao et al., FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness (NeurIPS 2022)"
+    - "Dao, FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning (ICLR 2024)"
+  tags:
+    - flash-attention
+    - tiling
+    - online-softmax
+    - O(N)-memory
+
+- id: inf_q14
+  domain_id: ai_infra
+  primary_node_id: inf_flash_attention
+  secondary_node_ids:
+    - inf_roofline_kvcache
+  type: single_choice
+  difficulty: 3
+  stem: |-
+    设单头注意力输入 $Q, K, V \in \mathbb{R}^{N \times d}$，GPU 片上 SRAM 容量为 $M$（单位：元素数，满足 $d^2 \le M \ll N^2$）。忽略低阶常数因子，对比标准物化注意力和 **FlashAttention** 在**前向 HBM 访存复杂度（IO Complexity）**、**算术计算量（FLOPs）**以及**反向传播策略**上的本质差异，哪一项表述最精确？
+  options:
+    - id: A
+      text: |-
+        FlashAttention 将前向 HBM IO 与总 FLOPs 同步从 $\Theta(N^2 d)$ 降到了线性复杂度 $\Theta(Nd)$，这才是其训练和长上下文推理显著加速的唯一来源。
+      is_correct: false
+      misconception: |-
+        混淆了 IO 感知的精确注意力与线性/稀疏近似注意力；FlashAttention 计算的是完整的精确注意力，FLOPs 仍为 $\Theta(N^2 d)$。
+    - id: B
+      text: |-
+        FlashAttention 的前向 HBM IO 为 $\Theta(Nd)$（与 $N^2$ 完全无关），因为 $K, V$ 只需要从 HBM 加载到 SRAM 一次即可覆盖全部 $Q$ 分块计算。
+      is_correct: false
+      misconception: |-
+        忽略了长序列时 $Nd \gg M$，整个 $K, V$ 无法一次性常驻 SRAM；为了适配容量 $M$ 的分块，内层必须反复流式重读 $K, V$ 共 $T_r = \Theta(Nd/M)$ 次，因此 IO 仍含 $N^2 d^2/M$ 项。
+    - id: C
+      text: |-
+        FlashAttention 将前向 HBM IO 降至 $\Theta\!\left(\frac{N^2 d^2}{M}\right)$，同时在反向阶段把前向的 $N \times N$ 注意力权重压缩成 FP8 存回 HBM，以完全避免反向重计算。
+      is_correct: false
+      misconception: |-
+        说反了 FlashAttention 反向的核心做法：它绝不存回 $N \times N$ 注意力权重（无论什么精度），而是只保存每行 $O(N)$ 的标量统计量 `LSE`（log-sum-exp），在反向时重读 $Q, K, V$ 分块在片上重算。
+    - id: D
+      text: |-
+        前向 HBM IO 降至 $\Theta\!\left(\frac{N^2 d^2}{M}\right)$，FLOPs 仍为 $\Theta(N^2 d)$；反向仅存 $O(N)$ 的 `LSE` 并在片上重算注意力块。
+      is_correct: true
+      rationale: |-
+        外层循环 $T_r = \Theta(Nd/M)$ 次，每次扫描 $\Theta(Nd)$ 的 $K, V$ 块，总 HBM IO 为 $\Theta(N^2 d^2 / M)$；不存 $N \times N$ 矩阵，用 `LSE` 重算换取端到端加速。
+  explanation: |-
+    FlashAttention 论文（Dao et al., NeurIPS 2022 Theorem 2）揭示了 GPU 编程里一条极其反直觉却决定生死的黄金法则：**多算一点 FLOPs 不可怕，少跑几趟慢速 HBM 才是真快！**
+
+    以 FlashAttention-2 外层循环遍历 $Q$ 块（$B_r = \Theta(M/d)$）、内层遍历 $K, V$ 块为例：
+    - $Q$ 和 $O$ 仅需各读写 HBM 一次：$\Theta(Nd)$。
+    - 外层共 $T_r = \lceil N / B_r \rceil = \Theta\!\left(\frac{Nd}{M}\right)$ 轮；每轮内层都要流式扫描一遍 $K, V$（$\Theta(Nd)$）。
+    - 总前向 HBM IO 复杂度：
+      $$\Theta(Nd) + \Theta\!\left(\frac{Nd}{M}\right)\cdot\Theta(Nd) = \Theta\!\left(\frac{N^2 d^2}{M}\right)$$
+      因为 $M \gg d^2$，这比标准注意力的 $\Theta(Nd + N^2)$ 往往少了 $5\text{--}9\times$ 的 HBM 读写（例如 A100 上 SRAM 约 192 KB、`d=64`）。
+    - **总 FLOPs**：前向**丝毫未减**，依然是 $\Theta(N^2 d)$！
+    - **反向传播**：只存前向每行的标量 $L_i = m_i + \log l_i$（仅 $O(N)$ 显存！），反向在 SRAM 里直接用 $P_{ij} = \exp(Q_i K_j^T / \sqrt{d} - L_i)$ 重算。虽然 FLOPs 反倒多了一点，但省掉了读回巨大 $N\times N$ 矩阵的 HBM 时间，端到端墙钟时间依然快数倍！
+  references:
+    - "Dao et al., FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness (NeurIPS 2022)"
+    - "Dao, FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning (ICLR 2024)"
+  tags:
+    - flash-attention
+    - IO-complexity
+    - SRAM-HBM
+    - recomputation
+
+- id: inf_q15
+  domain_id: ai_infra
+  primary_node_id: inf_flash_attention
+  secondary_node_ids:
+    - mc_numerical_stab
+    - mc_tensor_broadcast_attention
+  type: code_debug
+  difficulty: 4
+  code_language: python
+  code_snippet: |-
+    import torch
+
+    def tiled_flash_attn_fwd(Q, K, V, block_m=64, block_n=64):
+        N, d = Q.shape
+        scale = d ** -0.5
+        O = torch.zeros((N, d), dtype=torch.float32, device=Q.device)
+        l = torch.zeros((N, 1), dtype=torch.float32, device=Q.device)
+        m = torch.full((N, 1), -float("inf"), dtype=torch.float32, device=Q.device)
+        for i in range(0, N, block_m):
+            Qi = Q[i:i + block_m].float()
+            mi, li, Oi = m[i:i + block_m], l[i:i + block_m], O[i:i + block_m]
+            for j in range(0, N, block_n):
+                Kj = K[j:j + block_n].float()
+                Vj = V[j:j + block_n].float()
+                Sij = (Qi @ Kj.T) * scale
+                m_new = torch.maximum(mi, Sij.max(dim=-1, keepdim=True).values)
+                Pij = torch.exp(Sij - m_new)
+                alpha = torch.exp(mi - m_new)
+                l_new = alpha * li + Pij.sum(dim=-1, keepdim=True)
+                Oi = Oi * alpha + Pij @ Vj
+                Oi = Oi / l_new
+                mi, li = m_new, l_new
+            O[i:i + block_m], m[i:i + block_m], l[i:i + block_m] = Oi, mi, li
+        return O
+  stem: |-
+    上面是一个无因果掩码的 FlashAttention 分块 Online Softmax 参考实现。单元测试在 `N <= block_n`（只有一个 KV 块）时与标准 `softmax(Q @ K.T / sqrt(d)) @ V` 完全吻合；但只要 `N > block_n`（多个 KV 块），输出就严重偏离真值，且越靠前的 KV 分块权重衰减越严重。哪一项精准指出了根因与等价修复方式？
+  options:
+    - id: A
+      text: |-
+        `alpha = torch.exp(mi - m_new)` 指数符号写反了，应改为 `torch.exp(m_new - mi)`，因为最大值增大时需要按比例放大而非缩小历史累加项，才能避免靠前的分块不断衰减。
+      is_correct: false
+      misconception: |-
+        方向完全反了：所有分子都以 $-m$ 为基准，当 $m_{\text{new}} \ge m_i$ 时，将旧项从 $m_i$ 平移到 $m_{\text{new}}$ 必须乘 $\exp(m_i - m_{\text{new}}) \le 1$ 缩小旧项；改为 `m_new - mi` 甚至会直接溢出。
+    - id: B
+      text: |-
+        内层每步 `Oi = Oi / l_new` 后未在下轮乘回旧分母 `li`；应将 `/ li` 移至循环外，或改为 `(Oi * li * alpha + Pij @ Vj) / l_new`。
+      is_correct: true
+      rationale: |-
+        第 0 块已被除掉 $l_0$，第 1 块直接 `Oi * alpha + Pij @ Vj` 再除 $l_1$ 会导致第 0 块被额外多除一个 $l_0$；FA-1 风格每步乘回 `li`，FA-2 风格延迟到循环外只除一次。
+    - id: C
+      text: |-
+        `Pij = torch.exp(Sij - m_new)` 不应减去全局新最大值 `m_new`，而应先减去当前块局部最大值 `m_ij`，再把 `l_new` 中的求和项乘上 `torch.exp(m_ij - m_new)`，否则多块合并时指数基准不一致。
+      is_correct: false
+      misconception: |-
+        减去 `m_ij` 再乘 `exp(m_ij - m_new)` 在代数上与直接 `exp(Sij - m_new)` 完全等价，且后者还省一次 `exp` 运算，并不是造成多块偏差的根因。
+    - id: D
+      text: |-
+        首块（`j=0`）时 `mi` 为 `-inf`，使 `alpha = torch.exp(-inf - m_new)` 产生 `NaN` 并污染后续累加器；只需把 `m` 初始化为 `0.0` 即可消除多块输出偏差并保持数学精确。
+      is_correct: false
+      misconception: |-
+        无掩码且 `Sij` 有限时，`m_new` 有限，此时 `exp(-inf - finite) = 0.0` 不会产生 `NaN`；反倒是把 `m` 初始化为 `0.0` 会在整行 logits 均为负数时引入错误的偏置。
+  explanation: |-
+    这是手写 Triton / CUDA Online Softmax kernel 时最隐蔽、最容易骗过小单测的不变量错误！逐块追踪 $j=0, 1$ 一眼看穿：
+
+    - **$j = 0$ 结束时**：`Oi = (P0 @ V0) / l0`。当 `N <= block_n` 时内层循环只有这一步，结果恰好与真值分毫不差！
+    - **$j = 1$ 执行时**：代码把已经归一化过的 `Oi` 直接乘 $\alpha$ 再加 `P1 @ V1` 除以 $l_1$：
+      $$O_1^{\text{out}} = \frac{\alpha \cdot \frac{P_0 V_0}{l_0} + P_1 V_1}{l_1}$$
+      可以看到第 0 块凭空**多除了一个 $l_0$**（若 $l_0 \approx 50$，历史权重瞬间被砍成 $1/50$），块数越多、靠前分块衰减越惨烈！
+
+    两种数学等价的修法，恰好对应 **FlashAttention-1** 和 **FlashAttention-2**：
+    1. **FA-1 风格（每步保持归一化）**：`Oi = (Oi * li * alpha + Pij @ Vj) / l_new`，每次迭代都维护归一化均值。
+    2. **FA-2 风格（延迟归一化，推荐）**：内层循环一直保持**未归一化分子** `Oi = Oi * alpha + Pij @ Vj`，直到全部 KV 块循环完毕后在循环外只执行一次 `O[i:i+block_m] = Oi / li`，既减少向量乘除开销又提升浮点精度。
+  references:
+    - "Dao et al., FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness (NeurIPS 2022)"
+    - "Dao, FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning (ICLR 2024)"
+  tags:
+    - flash-attention
+    - online-softmax
+    - rescaling
+    - numerical-stability
+
+- id: inf_q16
+  domain_id: ai_infra
+  primary_node_id: inf_speculative_batching
+  secondary_node_ids:
+    - inf_roofline_kvcache
+    - emb_sys12_async_control
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在云端做 VLM/LLM 离线批量评测（一次攒够上千条轨迹打分）和在**真机机器人闭环控制**中运行单台机器人的动作策略（实时 `batch_size=1`），两者在推理优化目标上存在根本分歧。以下哪项表述最准确？
+  options:
+    - id: A
+      text: |-
+        机器人 `batch=1` 部署应该尽量攒满 64 帧历史观测拼成一个大 Batch 再一次性送入 GPU 推理，这样只要总吞吐量（tokens/s）拉高，闭环控制延迟就一定更低。
+      is_correct: false
+      misconception: |-
+        把吞吐量与单帧延迟混淆；在闭环控制里攒帧等待会直接引入数百毫秒乃至数秒的感知-动作滞后，让机械臂震荡失稳甚至碰撞。
+    - id: B
+      text: |-
+        离线批量评测和真机闭环 `batch=1` 的核心瓶颈完全一致，只要同时增大 `batch_size` 就能在不影响响应延迟的前提下把端到端吞吐和单请求延迟同步优化到最优。
+      is_correct: false
+      misconception: |-
+        忽略了吞吐（Throughput）与延迟（Latency）的经典权衡；增大 Batch 会提高权重复用与吞吐，但单次前向耗时和排队等待时间也会随之增加。
+    - id: C
+      text: |-
+        离线评测靠大 Batch 追求**高吞吐（tokens/s）**；真机 `batch=1` 追求**低且稳定的尾延迟（P99）**，主要靠量化、图固化与投机解码。
+      is_correct: true
+      rationale: |-
+        离线批处理允许排队合并请求摊薄权重搬运；真机控制必须按固定周期（如 20–100 Hz）即时响应单条观测流，核心指标是单步延迟和抖动上限。
+    - id: D
+      text: |-
+        真机 `batch=1` 控制因为并发数只有 1，最有效的提速方式是开启 Continuous Batching 和 PagedAttention 页表管理，因为它们能直接减少单个 `batch=1` 请求的前向计算 FLOPs。
+      is_correct: false
+      misconception: |-
+        Continuous Batching 解决的是多请求长短不一时的换批气泡，PagedAttention 解决的是多并发 KV 碎片与前缀共享，两者在单请求 `batch=1` 下几乎不能降低单个前向的计算量。
+  explanation: |-
+    很多刚接触 AI Infra 的具身同学会有一个误区：“直接照搬 vLLM 的高吞吐参数配置，就能把真机控制频率拉起来。”其实云端 API 服务和机器人实时控制是两种截然不同的游戏：
+
+    | 场景 | 核心优化指标 | 典型并发 | 最有效的抓手 |
+    |---|---|---|---|
+    | **离线批量评测 / 云端多用户服务** | 总吞吐（tokens/s）、每卡成本 | `batch = 32 ~ 512+` | Continuous Batching、PagedAttention、Chunked Prefill、FP8 算力核心 |
+    | **真机闭环控制（单机器人）** | **单帧延迟与 P99 确定性**（如 $\le 10\text{--}20\text{ ms}$） | **`batch = 1`** | W4A16/INT8 减权重搬运、CUDA Graph / TensorRT、算子融合、投机解码、减少同步 |
+
+    一句话总结：**离线大 Batch 靠“多人拼车”把权重搬运分摊掉，而单台真机永远只有“你一个人包车”，想跑得快就得让车更轻（量化/小头）、起步更快（CUDA Graph/少同步）**！
+  references:
+    - "Pope et al., Efficiently Scaling Transformer Inference (MLSys 2023)"
+    - "Kwon et al., Efficient Memory Management for Large Language Model Serving with PagedAttention (SOSP 2023)"
+  tags:
+    - throughput-vs-latency
+    - batch-1
+    - embodied-deployment
+
+- id: inf_q17
+  domain_id: ai_infra
+  primary_node_id: inf_speculative_batching
+  secondary_node_ids:
+    - inf_roofline_kvcache
+  type: multi_choice
+  difficulty: 2
+  stem: |-
+    在多机器人云端 VLA 服务或生产级 LLM 推理引擎（如 vLLM、SGLang）中，**PagedAttention**、**Continuous Batching** 与 **Chunked Prefill** 常被组合使用。关于这三项技术的核心机制与权衡，以下哪些表述是**正确**的？【多选】
+  options:
+    - id: A
+      text: |-
+        PagedAttention 通过非连续物理显存块存储直接减少了单个长序列 Attention 的计算 FLOPs，从而消除了 Prefill 与 Decode 的注意力二次复杂度。
+      is_correct: false
+      misconception: |-
+        PagedAttention 优化的是 KV Cache 的**显存分配碎片率与前缀零拷贝共享**，并不会减少单条请求必须参与计算的 token 数或 Attention FLOPs。
+    - id: B
+      text: |-
+        PagedAttention 借鉴操作系统虚拟内存页表思想，将逻辑连续的 KV Cache 拆成固定小 block 映射到非连续物理块，几乎消除预分配碎片并支持零拷贝前缀共享（Prefix Caching）。
+      is_correct: true
+      rationale: |-
+        页表把每条请求末尾未满块的浪费限制在 $< 1$ 个 block，且引用计数机制允许共享系统 Prompt 或共享场景指令前缀。
+    - id: C
+      text: |-
+        Continuous Batching 按单个 Decode Step 粒度动态调度进出 Batch：一旦某条请求生成结束符，其槽位即可在下一步立刻让给新请求，消除静态批处理中长尾请求造成的等待气泡。
+      is_correct: true
+      rationale: |-
+        Orca 引入的 iteration-level 调度不再强求整批请求同时开始同时结束，显著提升高并发下 GPU 的有效利用率。
+    - id: D
+      text: |-
+        Chunked Prefill 把超长 Prompt 的 Prefill 切成小块与正在进行的 Decode 混批执行，防止长 Prefill 独占 GPU 数百毫秒导致并发 Decode 的 TPOT / ITL 尾延迟尖峰。
+      is_correct: true
+      rationale: |-
+        利用 Decode 阶段闲置的 Tensor Core 算力“搭便车”处理一小块 Prefill，同时给单次 iteration 耗时封顶，平滑并发请求的吐字间隔。
+    - id: E
+      text: |-
+        使用 Chunked Prefill 时，将 chunk size（`max_num_batched_tokens`）调得越大，总是能同时降低新请求的 TTFT 以及正在运行请求的 TPOT 尾延迟。
+      is_correct: false
+      misconception: |-
+        忽视了 TTFT 与 TPOT 的根本折中：chunk size 越大，单次 iteration 执行越长，新请求 TTFT 变快，但并发 Decode 请求必须等更久导致 TPOT 明显恶化。
+  explanation: |-
+    这三板斧构成了现代高并发推理引擎的底座，各自精准打击一个系统瓶颈：
+
+    1. **PagedAttention（管显存）**：传统引擎按 `max_seq_len` 静态预留一大块连续 KV 显存，大量空间闲置浪费；页表分页按需分配将显存有效率拉升到 $>96\%$，顺带白赚了 **Prefix Caching**（多条请求共享同一段系统 Prompt 或机器人任务指令时零拷贝复用 KV 块）。注意：它**不降 FLOPs**。
+    2. **Continuous Batching（管槽位）**：传统静态批处理必须等这一批里最慢的那条生成完才能换下一批，先结束的槽位全程空转；Iteration-level 调度让每一步都能即时吐出旧请求、塞进新请求。
+    3. **Chunked Prefill（管延迟干扰）**：当一个超长视觉/文档请求进来做 Prefill 时，会长时间抢占 GPU，把同机其他正在 Decode 的请求卡住（TPOT 暴涨）。拆成固定预算小块与 Decode 混批，既吃了空闲算力又压住尾延迟；记住 chunk size 是 **TTFT vs TPOT 的权衡旋钮**，并不是越大越好。
+  references:
+    - "Kwon et al., Efficient Memory Management for Large Language Model Serving with PagedAttention (SOSP 2023)"
+    - "Yu et al., Orca: A Distributed Serving System for Transformer-Based Generative Models (OSDI 2022)"
+    - "Agrawal et al., Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve (OSDI 2024)"
+  tags:
+    - PagedAttention
+    - continuous-batching
+    - chunked-prefill
+    - TTFT-TPOT
+
+- id: inf_q18
+  domain_id: ai_infra
+  primary_node_id: inf_speculative_batching
+  secondary_node_ids:
+    - mc_sampling_mc
+    - emb_vla_token_arch
+  type: scenario_diagnosis
+  difficulty: 3
+  stem: |-
+    为了压低自回归离散动作 VLA（`batch=1` 内存带宽受限）的解码延迟，团队实现了**投机解码（Speculative Decoding）**：用极小草稿模型 $q$ 串行预测 $K$ 个 tokens，再让大模型 $p$ 一次并行前向验证这 $K$ 个位置。测试中发现，尽管接受率指标正常，但**动作输出分布却系统性地偏离目标模型 $p$**：那些草稿模型 $q$ 概率高于目标模型 $p$（即 $q(x) > p(x)$）的 token 出现频率明显过高。排查验证代码后，发现拒绝分支直接写了 `torch.multinomial(p, num_samples=1)`。哪一项诊断与修复最准确？
+  options:
+    - id: A
+      text: |-
+        直接从 $p$ 重采样会令 $q(x) > p(x)$ 处概率被重复计入；应改为从归一化残差分布 $\frac{\max(0, p(x) - q(x))}{\sum_y \max(0, p(y) - q(y))}$ 采样。
+      is_correct: true
+      rationale: |-
+        接受分支边际概率为 $\min(p(x), q(x))$，拒绝总概率为 $R = 1 - \sum_y \min(p(y), q(y))$；只有按残差 $\max(0, p-q)/R$ 补齐，总概率才逐点恒等于 $p(x)$。
+    - id: B
+      text: |-
+        因为目标模型 $p$ 一次并行验证 $K$ 个 draft token 属于近似计算，投机解码在数学上天生是有损的，无论怎么修改拒绝分支的重采样分布，都无法严格恢复出与目标模型 $p$ 一致的分布。
+      is_correct: false
+      misconception: |-
+        误解了投机解码的理论保证；借助因果掩码并行验证得到的 $p$ 与逐 token 前向一致，配合正确的残差重采样可以达到**数学严格无损（Exact Lossless）**。
+    - id: C
+      text: |-
+        接受判定时应该用倒数比值 $\min(1, q(x) / p(x))$ 而非 $\min(1, p(x) / q(x))$，这样才能抑制草稿模型 $q$ 过度高估的 token，消除输出分布中的偏向偏差。
+      is_correct: false
+      misconception: |-
+        正好写反接受概率：若用 $q/p$，草稿模型极端高估的 token（$q(x) \gg p(x)$）反而会以概率 1 被全部接受，分布漂移会灾难性放大。
+    - id: D
+      text: |-
+        当全部 $K$ 个 draft token 都被接受时，额外从 $p_{K+1}$ 采样 1 个 bonus token 污染了序列长度先验分布，只要删掉 bonus token 采样步骤，就能彻底消除 $q(x) > p(x)$ 处的过度采样偏差。
+      is_correct: false
+      misconception: |-
+        前 $K$ 个位置都已合法通过验证，目标模型顺便算出的 $p_{K+1}$ 本身就是精确的下一个条件分布，多采一个 bonus token 完全合法且正是提速关键。
+  explanation: |-
+    投机解码之所以在 `batch=1` 内存带宽受限场景下既快又不掉点，靠的就是利用“一次并行前向读权重，顺便同时验证 $K+1$ 个位置”（算术强度提高 $K+1$ 倍），外加**严格无损（Exact Lossless）**的拒绝采样数学闭环！
+
+    一行推导就能秒懂为什么不能直接从 $p$ 重采样：
+    - 从草稿分布 $x \sim q$ 采样，以 $\min\!\left(1, \frac{p(x)}{q(x)}\right)$ 接受，则任意 token $x$ 通过**接受分支**输出的概率是：
+      $$P_{\text{accept}}(x) = q(x)\min\!\left(1, \frac{p(x)}{q(x)}\right) = \min(p(x), q(x))$$
+    - 发生拒绝的总概率为 $R = 1 - \sum_y \min(p(y), q(y)) = \sum_y \max(0, p(y) - q(y))$。
+    - **Bug 写法（直接从 $p$ 采）**：最终概率为 $\min(p(x), q(x)) + R\cdot p(x)$。只要 $q(x) > p(x)$，它就变成了 $(1+R)p(x) > p(x)$，被系统性过度采样！
+    - **正确写法（从残差分布采）**：令 $p'(x) = \frac{\max(0, p(x) - q(x))}{R}$，则：
+      $$P(X = x) = \min(p(x), q(x)) + R\cdot \frac{\max(0, p(x) - q(x))}{R} = \max(0, p(x)-q(x)) + \min(p(x), q(x)) = \mathbf{p(x)}$$
+      分母 $R$ 精确抵消，分布与单独跑大模型 $p$ **逐点恒等**！
+  references:
+    - "Leviathan et al., Fast Inference from Transformers via Speculative Decoding (ICML 2023)"
+    - "Chen et al., Accelerating Large Language Model Decoding with Speculative Sampling (arXiv:2302.01318)"
+  tags:
+    - speculative-decoding
+    - lossless-verification
+    - rejection-sampling
+    - residual-distribution
+
+- id: inf_q19
+  domain_id: ai_infra
+  primary_node_id: inf_quantization
+  secondary_node_ids:
+    - mc_numerical_stab
+    - inf_roofline_kvcache
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    把一个 7B 参数的模型部署到显存紧张的 GPU 或边缘设备时，常在 **BF16（16-bit）**、**INT8（8-bit）** 和 **INT4（4-bit）** 之间权衡。忽略少量量化缩放因子（Scale / Zero-point）和激活缓冲开销，以下关于三种权重精度在**显存占用**、**推理速度**与**精度损失**上的说法，哪一项最准确？
+  options:
+    - id: A
+      text: |-
+        从 BF16 量化到 INT4 后，不仅权重显存缩为约 $1/4$（约 3.5 GB），而且在任意 batch size 与硬件上都能严格无损保持与 BF16 完全相同的数值精度与输出。
+      is_correct: false
+      misconception: |-
+        4-bit 仅能表示 16 个离散刻度，对权重与离群通道引入的舍入误差不可忽略，通常需要 AWQ/GPTQ 等算法缓解掉点，绝非“严格无损”。
+    - id: B
+      text: |-
+        INT8 权重相比 BF16 占用相同的显存（均约 14 GB），因为 GPU 显存最小寻址单元是 16-bit；INT8 的唯一好处是降低芯片功耗而不减少显存占用。
+      is_correct: false
+      misconception: |-
+        误解了 GPU 显存打包存储；INT8 每个参数严格占 1 字节，7B 权重仅约 7 GB（BF16 的一半），INT4 也可通过两个 4-bit 打包进 1 字节压缩到约 3.5 GB。
+    - id: C
+      text: |-
+        模型精度越低在任意场景下就一定越快，因此把机器人控制头的每一层都强行压成最粗糙的 INT4 对称逐张量量化，总能同时取得最高控制精度和最低推理延迟。
+      is_correct: false
+      misconception: |-
+        粗糙的 per-tensor INT4 会毁掉连续动作预测等数值敏感层（如末端位姿回归头），导致控制抖动或任务失败；而且若硬件缺乏对应快核，反量化开销也可能抵消收益。
+    - id: D
+      text: |-
+        7B 权重从 BF16 约 14 GB 降至 INT8 约 7 GB、INT4 约 3.5 GB；位宽越低越省显存带宽，但误差更高，常需保护敏感层与离群通道。
+      is_correct: true
+      rationale: |-
+        权重位宽每减半，纯权重字节数和搬运流量减半（2 B → 1 B → 0.5 B/param），同时可用离散电平急剧减少，因此需要 AWQ/SmoothQuant 或敏感层保留高精度。
+  explanation: |-
+    量化在具身和 LLM 部署里就是用**略微可控的数值近似**，换取**实打实的显存体积与带宽下降**。对一个 $7\text{B}$ 模型先记牢三个基准数字：
+    - **BF16（$2\text{ B/param}$）**：约 **$14\text{ GB}$**（精度基准，现代训练/推理默认）。
+    - **INT8 / FP8（$1\text{ B/param}$）**：约 **$7\text{ GB}$**（缩为 $1/2$，大多模型配合合适校准几乎无感掉点）。
+    - **INT4（$0.5\text{ B/param}$）**：约 **$3.5\text{ GB}$**（缩为 $1/4$，能把 7B 模型塞进笔记本或边缘盒子的关键武器，但需配合 AWQ / GPTQ 分组量化）。
+
+    具身部署特别提醒：**动作输出头（Action Head）、LayerNorm/RMSNorm、首尾嵌入层**往往参数极少却对连续控制误差极度敏感，工程上常将它们保留在 FP16/BF16，只量化占参数 $95\%+$ 的 Transformer 线性层权重！
+  references:
+    - "Dettmers et al., LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale (NeurIPS 2022)"
+    - "Lin et al., AWQ: Activation-aware Weight Quantization for On-Device LLM Compression and Acceleration (MLSys 2024)"
+  tags:
+    - quantization
+    - BF16
+    - INT8
+    - INT4
+    - memory-tradeoff
+
+- id: inf_q20
+  domain_id: ai_infra
+  primary_node_id: inf_quantization
+  secondary_node_ids:
+    - inf_roofline_kvcache
+    - emb_sys12_async_control
+  type: scenario_diagnosis
+  difficulty: 2
+  stem: |-
+    工程师在同一张支持原生 INT8 Tensor Core（算力约为 FP16 的 $2\times$）的 GPU 上评测同一个 7B VLA 模型的两种量化方案：**W4A16（AWQ，INT4 权重 + 寄存器反量化为 FP16 计算）**与 **W8A8（SmoothQuant，INT8 权重与激活直接进 INT8 Tensor Core）**。压测结果出现“反直觉”分化：在 `batch=1` 单步 Decode 中 **W4A16 明显快于 W8A8**，但在大 Batch / 长 Prefill 中 **W8A8 反而反超 W4A16**。最合理的底层解释是什么？
+  options:
+    - id: A
+      text: |-
+        因为 W4A16 直接使用了比 INT8 Tensor Core 吞吐高 4 倍的硬件原生 INT4 Tensor Core，所以它在所有算力受限阶段其实也应该更快，大 Batch 反超只是测试误差。
+      is_correct: false
+      misconception: |-
+        题干明确说明 W4A16 是“INT4 权重 + 寄存器反量化为 FP16 计算”，它**并未调用** INT4 Tensor Core，而是走 FP16 乘加，所以算力受限阶段没有硬件算力倍数优势。
+    - id: B
+      text: |-
+        `batch=1` Decode 带宽受限，W4A16 权重读取量仅 W8A8 一半故更快；大 Batch / 长 Prefill 算力受限，W8A8 原生 INT8 算力翻倍反超。
+      is_correct: true
+      rationale: |-
+        Memory-bound 阶段瓶颈是读权重字节数（W4A16 0.5 B < W8A8 1 B）；Compute-bound 阶段瓶颈是算力（W8A8 INT8 Tensor Core 2× 优于 W4A16 的 FP16 乘加+解包开销）。
+    - id: C
+      text: |-
+        W8A8 在 `batch=1` Decode 中比 W4A16 慢，是因为 SmoothQuant 每次推理前都必须在线重新对整套测试集做一次离群通道校准，从而拖垮了单条请求的解码延迟。
+      is_correct: false
+      misconception: |-
+        SmoothQuant 的对角缩放因子是在**离线校准**阶段算好并直接融合进前层 RMSNorm/LayerNorm 与本层权重中的，运行时并不存在在线重新校准步骤。
+    - id: D
+      text: |-
+        W4A16 之所以在 `batch=1` 更快，是因为它把 KV Cache 与激活值也全部压缩到了 INT4；而大 Batch 时激活值量化误差太大引发反复重试回退到 FP32，才导致整体慢于 W8A8。
+      is_correct: false
+      misconception: |-
+        W4A16 的 `A16` 表示**激活保持 FP16/BF16**，并未压缩激活或 KV Cache；量化推理引擎也不会因为误差大而在运行时自动触发回退重试。
+  explanation: |-
+    这道题完美把 **Roofline 模型** 和 **量化方案选型** 焊接在了一起！记住一句话就不会选错：
+
+    > **权重仅量化（W4A16）省的是“搬运字节”，权重+激活双量化（W8A8 / FP8）省的是“搬运 + 乘加算力”！**
+
+    对照两个阶段一目了然：
+    1. **低 Batch / 单机机器人 Decode（Memory-bound）**：GPU 算力大把闲置，时间几乎全花在从 HBM/LPDDR5 读权重。W4A16 权重只有 $0.5\text{ B/param}$，是 BF16 的 $1/4$、W8A8 的 **$1/2$**；在寄存器里反量化成 FP16 多花的那点指令根本不痛不痒，端到端延迟大幅领先！
+    2. **长 Prefill / 高并发批量服务（Compute-bound）**：权重读一次被几百上千个 token 复用，算力成瓶颈。此时 W8A8 直接把流量送进原生 INT8/FP8 Tensor Core（理论算力 **$2\times$ 于 FP16**），而 W4A16 不仅还在跑较慢的 FP16 乘加，还要额外浪费 CUDA Core 指令槽做解包反量化，因此被 W8A8 反超。
+  references:
+    - "Xiao et al., SmoothQuant: Accurate and Efficient Post-Training Quantization for Large Language Models (ICML 2023)"
+    - "Lin et al., AWQ: Activation-aware Weight Quantization for On-Device LLM Compression and Acceleration (MLSys 2024)"
+  tags:
+    - W4A16-vs-W8A8
+    - SmoothQuant
+    - AWQ
+    - roofline
+
+- id: inf_q21
+  domain_id: ai_infra
+  primary_node_id: inf_quantization
+  secondary_node_ids:
+    - mc_tensor_broadcast_attention
+    - mc_numerical_stab
+  type: code_debug
+  difficulty: 3
+  code_language: python
+  code_snippet: |-
+    import torch
+
+    def smoothquant_w8a8_linear_sim(x, w, alpha=0.5):
+        # x: (T, C_in), w: (C_out, C_in)
+        act_max = x.abs().amax(dim=0).clamp(min=1e-5)
+        w_max = w.abs().amax(dim=0).clamp(min=1e-5)
+        smooth = (act_max.pow(alpha) / w_max.pow(1.0 - alpha)).clamp(min=1e-5)
+
+        x_smooth = x / smooth
+        w_smooth = w * smooth
+
+        # Symmetric INT8 quantization
+        x_scale = x_smooth.abs().amax(dim=-1, keepdim=True) / 127.0
+        w_scale = w_smooth.abs().amax(dim=0, keepdim=True) / 127.0
+
+        x_q = (x_smooth / x_scale.clamp(min=1e-8)).round().clamp(-127, 127)
+        w_q = (w_smooth / w_scale.clamp(min=1e-8)).round().clamp(-127, 127)
+
+        y_int = x_q @ w_q.T
+        y_deq = y_int * (x_scale * w_scale)
+        return y_deq
+  stem: |-
+    上述 PyTorch 函数模拟了 SmoothQuant W8A8 线性层量化前向。测试时，在非方阵层（如 FFN `up_proj`）直接报形状不匹配；更隐蔽的是，在 `q_proj`、`o_proj` 等方阵层（$C_{\text{out}} = C_{\text{in}}$）上完全不报错，但输出与浮点真值的余弦相似度却接近 0。哪一项精准指出了根因及修复方式？
+  options:
+    - id: A
+      text: |-
+        `w_max = w.abs().amax(dim=0)` 的归约轴写反了，应该改成 `dim=1`，因为 PyTorch `nn.Linear` 权重形状是 `(C_out, C_in)`，平滑迁移必须沿输出通道方向做逐通道缩放。
+      is_correct: false
+      misconception: |-
+        混淆了 SmoothQuant 缩放迁移轴与量化缩放轴：平滑因子 `smooth` 必须在共享的收缩维 `C_in` 上对消，因此 `w.abs().amax(dim=0)` 得到 `(C_in,)` 是完全正确的。
+    - id: B
+      text: |-
+        反量化那一行写反了运算符号，应把 `y_int * (x_scale * w_scale)` 改为 `y_int / (x_scale * w_scale)`，否则量化时做了除法而反量化时又做乘法会把结果额外缩小 $127^2$ 倍。
+      is_correct: false
+      misconception: |-
+        代数方向自相矛盾：量化阶段是 `x_q = x / x_scale`（即 $x \approx x_q \cdot x_{\text{scale}}$），反量化恢复原量纲必须**乘以** `x_scale * w_scale`；改成除法会放大而非恢复。
+    - id: C
+      text: |-
+        `w_scale` 误沿 `dim=0` 归约得 `(1, C_in)`，应按输出通道沿 `dim=1` 得 `(C_out, 1)` 并改为 `x_scale * w_scale.T`。
+      is_correct: true
+      rationale: |-
+        在 $Y_{ij} = \sum_k X_{ik} W_{jk}$ 中，只有 $s_i^X$ 和 $s_j^W$ 与求和索引 $k$ 无关；方阵时 `(T,1)*(1,C_in)` 恰等于 `(T,C_out)` 导致静默广播掩盖错误。
+    - id: D
+      text: |-
+        对称量化截断区间用了 `clamp(-127, 127)` 而非 `clamp(-128, 127)`，缺少负数端极值会引发系统性直流偏置累积，正是它把方阵层的输出余弦相似度拉低到接近 0。
+      is_correct: false
+      misconception: |-
+        对称量化使用 `[-127, 127]` 是完全标准且安全的做法（可避开 INT8 `-128` 取绝对值溢出），最多带来可忽略的 1 个 LSB 边界差异，绝不可能令余弦相似度崩溃。
+  explanation: |-
+    这道题同时考察**量化线性代数不变量**和 **PyTorch 静默广播（Silent Broadcasting）陷阱**。
+
+    看矩阵乘定义（`F.linear` 约定 $X \in \mathbb{R}^{T \times C_{\text{in}}},\, W \in \mathbb{R}^{C_{\text{out}} \times C_{\text{in}}}$）：
+    $$Y_{ij} = \sum_{k=1}^{C_{\text{in}}} X_{ik} W_{jk}$$
+    要让整数矩阵乘能在外面一次性反量化，缩放因子必须**不依赖求和下标 $k$**：
+    - `x_scale` 按 token 行 $i$ 独立：`amax(dim=-1, keepdim=True)` → `(T, 1)`（即 $s_i^X$）
+    - `w_scale` 按输出通道行 $j$ 独立：`amax(dim=1, keepdim=True)` → `(C_out, 1)`（即 $s_j^W$）
+    此时才能把因子合法提出求和号外：
+    $$Y_{ij} \approx s_i^X s_j^W \sum_{k=1}^{C_{\text{in}}} \hat{X}_{ik} \hat{W}_{jk}$$
+
+    **为什么代码在 `q_proj`/`o_proj` 上静默失效？**
+    错写成 `dim=0` 后，`w_scale` 形状是 `(1, C_in)`——既违背了“与下标 $k$ 无关”的前提，又因为方阵下 $C_{\text{in}} = C_{\text{out}}$，`(T, 1) * (1, C_in)` 恰巧能和 `(T, C_out)` 广播相乘，PyTorch 连一句警告都不报！修法只需：
+    - `w_scale = w_smooth.abs().amax(dim=1, keepdim=True) / 127.0`
+    - `y_deq = y_int * (x_scale * w_scale.T)`
+  references:
+    - "Xiao et al., SmoothQuant: Accurate and Efficient Post-Training Quantization for Large Language Models (ICML 2023)"
+  tags:
+    - SmoothQuant
+    - per-channel-scale
+    - silent-broadcasting
+    - quantization
+
+- id: inf_q22
+  domain_id: ai_infra
+  primary_node_id: inf_edge_embodied_deploy
+  secondary_node_ids:
+    - emb_pd_pid_servo
+    - emb_sys12_async_control
+  type: single_choice
+  difficulty: 1
+  stem: |-
+    在真机上启动一个 50 Hz（周期 20 ms）的 PyTorch/TensorRT 视觉控制策略时，工程师经常会先用几帧假数据跑 5~10 次前向（**CUDA Warmup 预热**），再正式接通机械臂使能信号。如果不做 Warmup，最容易出现什么现象，以及根本原因是什么？
+  options:
+    - id: A
+      text: |-
+        首帧易出现数百毫秒级冷启动尖峰延迟，因 CUDA 上下文、算子 JIT/cuDNN 选优与显存池分配都发生在首次调用时。
+      is_correct: true
+      rationale: |-
+        GPU 模块与内核按需懒加载、cuDNN autotune 以及 PyTorch caching allocator 首次向驱动申请大块显存，都会在首帧制造巨大的非确定性延迟，预热后才会进入稳态。
+    - id: B
+      text: |-
+        第 1 帧推理会因为 GPU 权重刚从硬盘加载还没来得及被归一化而输出完全随机的动作噪声；Warmup 的本质是用假数据跑几次小幅梯度更新来让策略输出收敛到安全范围。
+      is_correct: false
+      misconception: |-
+        部署推理阶段是 `eval()` + `inference_mode()`，绝不会对权重做梯度更新，加载完的权重也已经就绪；Warmup 解决的是系统执行延迟而非模型参数收敛。
+    - id: C
+      text: |-
+        如果不做 Warmup，GPU 核心电压不够高会导致第 1 帧浮点矩阵乘法把所有 FP16 数值都算成 `NaN`，只有提前跑满几秒计算才能保证后续推理的数值稳定性。
+      is_correct: false
+      misconception: |-
+        GPU 频率爬升（DVFS）只会影响**耗时**而不是数值正确性，FP16 矩阵乘结果并不会因为未预热而变成 `NaN`；消除抖动主要靠 Warmup 和锁频。
+    - id: D
+      text: |-
+        Warmup 的唯一作用是提前把整个相机视频流缓存进 GPU 显存，这样正式控制启动后策略就不用再读取新图像帧，从而可以把端到端推理时间恒定降到零。
+      is_correct: false
+      misconception: |-
+        闭环控制每一拍必须处理最新实时观测，绝不能丢掉新图像复用假数据；Warmup 使用 dummy tensor 只为触发一次性系统初始化开销。
+  explanation: |-
+    做真机实验时，如果一按下 `Start Control` 机械臂就猛然卡顿一下再弹出去，八成是忘了做 **CUDA Warmup**（冷启动抖动）！
+
+    为什么第 1 帧可能比稳态慢 **10~100 倍**？因为现代 GPU 软件栈大量采用**懒初始化（Lazy Init）**：
+    1. **CUDA Context & Kernel 加载**：首次执行某些算子时，驱动才把对应的 cubin/PTX 内核加载甚至 JIT 编译到 GPU 上。
+    2. **cuDNN / cuBLAS 自动调优**：首次遇到某种卷积/GEMM shape 时，库会测试并挑选最优 kernel（`cudnn.benchmark` 尤其明显）。
+    3. **PyTorch Caching Allocator**：首次前向要反复向系统/驱动申请大块显存页，预热后显存留在缓存池内直接复用。
+    4. **硬件时钟爬升（DVFS）**：GPU 从空闲低频跳到工作高频需要几十毫秒。
+
+    因此工业界真机启动标准流程：**先用与真机完全相同 Shape 的 dummy 输入在 `torch.inference_mode()` 下跑 5~20 次前向（并 `torch.cuda.synchronize()` 确保执行完）**，再打开机器人使能！顺带一提，用同样姿势做 **benchmark 测速**也必须先 Warmup 再计时，否则测出来的均值全是被首帧污染的垃圾数据。
+  references:
+    - "NVIDIA CUDA Programming Guide: Lazy Module Loading & Context Initialization"
+    - "PyTorch Performance Tuning Guide: Benchmark & Warmup Best Practices"
+  tags:
+    - CUDA-warmup
+    - cold-start
+    - embodied-deployment
+    - real-time-control
+
+- id: inf_q23
+  domain_id: ai_infra
+  primary_node_id: inf_edge_embodied_deploy
+  secondary_node_ids:
+    - mc_pytorch_autograd
+    - emb_pd_pid_servo
+  type: code_debug
+  difficulty: 3
+  code_language: python
+  code_snippet: |-
+    import time
+    import torch
+
+    @torch.inference_mode()
+    def run_control_loop(policy, camera, robot, steps=200, hz=50):
+        dt = 1.0 / hz
+        for _ in range(steps):
+            t0 = time.perf_counter()
+            img = torch.from_numpy(camera.read_rgb()).to("cuda", dtype=torch.bfloat16)
+            qpos = torch.from_numpy(robot.get_qpos()).to("cuda", dtype=torch.bfloat16)
+            action = policy(img, qpos)
+            for j in range(action.shape[-1]):
+                if float(action[0, j].item()) > 1.0:
+                    action[0, j] = 1.0
+            cmd = action.squeeze(0).cpu().numpy()
+            norm = float(torch.linalg.norm(action).cpu().item())
+            if norm > 0.05:
+                robot.send_action(cmd)
+            elapsed = time.perf_counter() - t0
+            if elapsed < dt:
+                time.sleep(dt - elapsed)
+  stem: |-
+    上面是一个运行在边缘 GPU 上的 50 Hz（周期 20 ms）具身控制循环。离线单独测 `policy(img, qpos)` 的 GPU 执行时间只有约 `3.5 ms`，但真机跑这段循环时实际控制频率却经常跌到 30 Hz 以下，且 Nsight Systems 时间线上出现大量串行空闲间隙。哪一项最精准指出了主要性能瓶颈及正确修法？
+  options:
+    - id: A
+      text: |-
+        `@torch.inference_mode()` 装饰器会导致每次循环都重新编译整张 PyTorch 计算图并阻塞 GPU；只需将其替换为 `torch.no_grad()` 并删除 `time.sleep`，就能让控制频率稳定恢复到 50 Hz 以上。
+      is_correct: false
+      misconception: |-
+        `torch.inference_mode()` 比 `no_grad()` 更轻量（连版本计数器都跳过），不会重编译计算图；删除 `time.sleep` 反而会让实际循环周期失去节拍控制。
+    - id: B
+      text: |-
+        瓶颈在于 `torch.linalg.norm(action)` 的矩阵求范数复杂度过高，它对几维至十几维的动作向量会触发巨大的 Tensor Core 饱和；应该改为在 CPU 上用 Python 手写平方和循环来替代。
+      is_correct: false
+      misconception: |-
+        动作维度通常仅 7~14 维，算范数的 GPU 计算量微不足道；真正拖慢循环的是 `.cpu()` 和 `.item()` 触发的隐式同步等待，而非范数计算本身。
+    - id: C
+      text: |-
+        `camera.read_rgb()` 返回的 NumPy 数组用 `torch.from_numpy` 转换时触发了完整深拷贝；只要在循环开头加上 `torch.cuda.synchronize()` 并在结尾调用 `torch.cuda.empty_cache()`，就能平滑掉全部空闲间隙。
+      is_correct: false
+      misconception: |-
+        `torch.from_numpy` 与 CPU 数组共享内存（零拷贝），真正慢的是后续同步；而且手动加 `cuda.synchronize()` 和 `empty_cache()` 只会进一步拉长阻塞时间、制造更严重的抖动。
+    - id: D
+      text: |-
+        循环内 `.item()` 与多次 `.cpu()` 触发高频隐式同步并排空 GPU 流水线；应改用 GPU 向量化 `clamp_` 与判据，每帧仅回传一次。
+      is_correct: true
+      rationale: |-
+        每次 `.item()` 或 `.cpu()`（未用非阻塞锁页内存）都会让 CPU 等 GPU 算完前序全部 kernel；把逐元素截断和范数判断都向量化留在 GPU 上，每帧只需 1 次回传即可把同步次数降到最低。
+  explanation: |-
+    很多具身同学会觉得“策略前向明明只有 3.5 ms，怎么上真机控制环一跑就掉频？”——罪魁祸首往往不是模型太大，而是**不经意间写进 `for` 循环里的 `.item()` / `.cpu()` / `print(tensor)`**！
+
+    CUDA 的核心提速哲学是**异步发射**：CPU 把 kernel 丢进队列就继续干别的。一旦你在 Python 里调用 `action[0, j].item()`、`if tensor > 0:` 或 `action.cpu().numpy()`，CPU **必须停下来死等 GPU 把之前排队的全部算子跑完、把标量/数组从显存同步回传**，整条 GPU 流水线瞬间排空！本例中：
+    - 动作有 $D$ 维（比如双臂 14 维），`for j` 循环里的 `.item()` 就触发 **14 次隐式同步**，甚至还会把小改写 `action[0, j] = 1.0` 也夹在中间打断执行！
+    - 随后 `action.squeeze(0).cpu().numpy()` 又同步拷回一次，`torch.linalg.norm(action).cpu().item()` **再同步回传一次**（明明用刚刚拷回 CPU 的 `cmd` 算 `np.linalg.norm(cmd)` 或全留在 GPU 上判断就行）。
+
+    **极简优化后的版本**：
+    - 截断全部向量化留在 GPU 上：`action = action.clamp(max=1.0)`（无需 Python 循环）。
+    - 范数计算用 `cmd = action.squeeze(0).cpu().numpy()` **仅一次**回传后在 CPU 上算 `np.linalg.norm(cmd) > 0.05`（或配合锁页内存 + `non_blocking=True`）。
+    - 若配合 **CUDA Graph** 把 `policy` 固化，还能进一步砍掉 Python kernel launch 开销。
+  references:
+    - "NVIDIA CUDA Best Practices Guide: Overlapping Data Transfers & Synchronization"
+    - "PyTorch Performance Tuning Guide: Avoid Unnecessary Device-to-Host Synchronizations"
+  tags:
+    - sync-overhead
+    - cpu-numpy
+    - embodied-deployment
+    - control-loop
+
+- id: inf_q24
+  domain_id: ai_infra
+  primary_node_id: inf_edge_embodied_deploy
+  secondary_node_ids:
+    - inf_quantization
+    - emb_sys12_async_control
+  type: scenario_diagnosis
+  difficulty: 4
+  stem: |-
+    在 Jetson AGX Orin（64GB，LPDDR5 统一内存理论峰值带宽 $204.8\text{ GB/s}$）上部署了一个 **100 Hz 机器人控制策略**（预算周期 $10\text{ ms}$）。策略网络已采用 TensorRT FP16 + 静态 Shape + CUDA Graph 优化，单跑时 P50 为 `6.1 ms`、P99 为 `6.4 ms`。但在真机联调同时开启 **3 路 4K 相机图像解码、点云预处理线程与 ROS2 日志写盘**后，策略 P99 延迟突然飙升至 **19.8 ms** 并频繁触发超时抖动（Jitter）。采集到的 `tegrastats` 与剖析信息如下：
+
+    ```text
+    Strategy standalone:   P50=6.1ms, P99=6.4ms | GR3D_FREQ=45% | EMC_FREQ=72% (~147 GB/s)
+    With perception stack: P50=8.9ms, P99=19.8ms | GR3D_FREQ=48% | EMC_FREQ=93% (~190 GB/s)
+    Host observations:
+      - Occasional cpu freq scaling transitions and preemption by ROS2 logger
+      - cudaMemcpyAsync called from perception thread on pageable host memory
+      - Strategy & camera resize share the same Orin SoC unified DRAM controller
+    ```
+
+    针对上述真机联调尾延迟抖动，哪一套根因判断与系统级治理方案最完整准确？
+  options:
+    - id: A
+      text: |-
+        核心根因是 TensorRT FP16 的 GPU 算力耗尽（`19.8 ms` 由 SM 资源争抢导致）；应增大策略 batch size 并把 CUDA Graph 改为每帧推理前动态重建以适应多相机波动，从而把 P99 压回 `10 ms` 内。
+      is_correct: false
+      misconception: |-
+        与数据直接矛盾：`GR3D_FREQ` 仅 45%~48%，GPU 计算远未饱和；增大 batch size 会直接推高单步延迟，每帧动态重建 CUDA Graph 更会带来数毫秒的图捕获开销。
+    - id: B
+      text: |-
+        根因是 **Orin 统一 LPDDR5 带宽争用（93%）**叠加**分页拷贝阻塞与 OS 抢占**；应量化降流量、感知用 zero-copy 并隔离 Stream，加 `jetson_clocks` 锁频绑核。
+      is_correct: true
+      rationale: |-
+        SoC 上 CPU/GPU/NVDEC/VIC 共享 204.8 GB/s 控制器，`EMC_FREQ=93%` 而 `GR3D` 仅 48% 锁定统一内存带宽拥塞；pageable 内存上的 `cudaMemcpyAsync` 会退化为同步阻塞，DVFS 与日志抢占进一步拉爆 P99。
+    - id: C
+      text: |-
+        Jetson Orin 采用与桌面显卡相同的独立物理显存架构，相机解码与 ROS2 日志线程不可能挤压策略 GPU 带宽；真正根因一定是策略模型在联调输入下触发了 FP16 数值溢出与 NaN 回退计算路径。
+      is_correct: false
+      misconception: |-
+        硬件常识错误：Jetson AGX Orin 是典型的 SoC **统一内存架构（Unified Memory）**，CPU、GPU、NVDEC 视频解码与 VIC 图像缩放全部共用同一组 LPDDR5 内存控制器，高流量感知管线会直接挤占策略带宽。
+    - id: D
+      text: |-
+        只需关闭 Python GIL 并将所有 `cudaMemcpyAsync` 改为 `cudaDeviceSynchronize()` 顺序排队，同时维持当前 FP16 策略和 CPU 默认节能调频模式（ondemand），就能把 P99 稳定恢复至 `6.4 ms` 以下。
+      is_correct: false
+      misconception: |-
+        `cudaDeviceSynchronize()` 会强制全流串行化放大尾延迟，默认 ondemand 节能调频在间隙降频后突然唤醒会产生数毫秒频率爬升抖动，恰恰是实时控制中最忌讳的 Jitter 来源。
+  explanation: |-
+    从桌面 benchmark 走到真机 **Jetson Orin 100 Hz 闭环控制**，最大的架构落差是两个词：**统一内存带宽争用（Unified Memory Contention）** 和 **P99 确定性（Determinism）**。
+
+    用监控数字逐层剥茧：
+    1. **为什么 `GR3D` 只有 48% 却卡到 `19.8 ms`？** AGX Orin 的 GPU、CPU、硬解 NVDEC、图像缩放 VIC 全部共用同一套 $204.8\text{ GB/s}$ LPDDR5 内存控制器。策略单跑已吃掉约 72% 带宽（$147\text{ GB/s}$）；再叠上 3 路 4K 解码、点云拷入和 ROS2 日志写入后，`EMC_FREQ` 直接顶到 $93\%$（$190\text{ GB/s}$），总线排队拥塞瞬间拉爆尾延迟。
+    2. **隐形同步炸弹**：在 **pageable（非锁页）Host 内存**上调用 `cudaMemcpyAsync`，CUDA 驱动会先在主机内存拷进内部 staging buffer 再触发 DMA，**退化为隐式同步操作**并阻塞默认流。
+    3. **系统级 Jitter 治理四件套**：
+       - **压低策略带宽需求**：INT8/FP8 或 W4A16 量化，直接砍掉策略对 LPDDR5 的吞吐占用；
+       - **零拷贝与流隔离**：视频解码与缩放下沉至硬核 NVDEC/VIC，用 `NvBufSurface` / pinned memory 零拷贝直喂 TensorRT，并把策略放进独立高优先级 CUDA Stream；
+       - **实时 OS 调优**：`jetson_clocks` 锁定最高 CPU/GPU/EMC 频率消除 DVFS 抖动，控制线程用 `isolcpus` + `SCHED_FIFO` 绑核隔离非关键日志 I/O；
+       - **快慢系统解耦**：若高带宽感知本身无法再压，采用 System 1/2 异步分层控制（低频视觉语义 + 高频轻量化动作头），彻底保住高频伺服闭环。
+  references:
+    - "NVIDIA Jetson AGX Orin Technical Brief & Memory Subsystem Architecture"
+    - "NVIDIA CUDA Best Practices Guide: Pinned Memory, Streams & Asynchronous Transfers"
+  tags:
+    - Jetson-Orin
+    - unified-memory
+    - P99-jitter
+    - zero-copy
+    - real-time-control

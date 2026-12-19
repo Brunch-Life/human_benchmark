@@ -1,0 +1,1297 @@
+- id: mc_q01
+  domain_id: math_code
+  primary_node_id: mc_linalg_svd
+  secondary_node_ids:
+    - emb_frames_se3
+    - emb_rotations_quat_6d
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    在机械臂坐标变换中，设一批末端偏移向量为 $P \in \mathbb{R}^{B \times 3}$，三维旋转矩阵为 $R \in SO(3)$（满足正交约束 $R^\top R = I_3$）。若先做批量坐标旋转 $P' = P R^\top$，关于结果张量 $P'$ 的形状以及单个向量 $p \in \mathbb{R}^3$ 旋转后的欧氏长度 $\|Rp\|_2$，以下哪项判断正确？
+  options:
+    - id: A
+      text: |-
+        $P'$ 的形状为 $(3, B)$，且正交变换通常会按 $\operatorname{tr}(R)$ 比例缩放向量长度 $\|Rp\|_2$
+      is_correct: false
+      misconception: |-
+        混淆了矩阵乘法内外维对齐规则 $(B, 3) \times (3, 3) \to (B, 3)$，且误把旋转矩阵的迹当作长度缩放因子；正交矩阵不改变任何向量的欧氏范数。
+    - id: B
+      text: |-
+        $P'$ 的形状为 $(B, 3)$，且每个旋转后的向量严格保持原长度 $\|Rp\|_2 = \|p\|_2$
+      is_correct: true
+      rationale: |-
+        $(B, 3)$ 与 $(3, 3)$ 相乘得到 $(B, 3)$；由正交性可得 $\|Rp\|_2^2 = p^\top R^\top R p = p^\top I_3 p = \|p\|_2^2$，因此长度严格不变。
+    - id: C
+      text: |-
+        $P'$ 的形状为 $(B, 3)$，但仅当 $R$ 为对称矩阵时才能保证旋转前后向量长度 $\|Rp\|_2$ 不变
+      is_correct: false
+      misconception: |-
+        混淆了对称矩阵（$R^\top = R$）与正交矩阵（$R^\top = R^{-1}$）；一般三维旋转矩阵并非对称矩阵，但仍因正交性严格保范。
+    - id: D
+      text: |-
+        表达式 $P R^\top$ 会因内维不匹配触发 `RuntimeError`，必须先转置 $P$ 后右乘 $R$
+      is_correct: false
+      misconception: |-
+        误判了二维矩阵乘法规则：$R \in \mathbb{R}^{3 \times 3}$ 转置后仍为 $(3, 3)$，与 $P \in \mathbb{R}^{B \times 3}$ 内维均为 $3$，可以直接相乘。
+  explanation: |-
+    在线性代数与 PyTorch 批量几何运算中，需要同时把握两件事：
+    1. **矩阵乘法形状**：对于 $A \in \mathbb{R}^{m \times k}$ 与 $B \in \mathbb{R}^{k \times n}$，内维 $k$ 必须相等，输出形状为 $(m, n)$。这里 $P \in \mathbb{R}^{B \times 3}$、$R^\top \in \mathbb{R}^{3 \times 3}$，因此 $P' = P R^\top \in \mathbb{R}^{B \times 3}$，且第 $i$ 行恰好等于 $(R p_i)^\top$。
+    2. **正交矩阵保范性**：三维旋转矩阵 $R \in SO(3)$ 满足 $R^\top R = I_3$ 且 $\det(R) = +1$。对任意 $p \in \mathbb{R}^3$：
+    $$\|Rp\|_2^2 = (Rp)^\top (Rp) = p^\top (R^\top R) p = p^\top p = \|p\|_2^2$$
+    同样的性质也适用于 SVD 中的正交因子 $U, V$，这是正交投影、旋转不变性与数值稳定性分析的基础。
+  references:
+    - 'Strang, Introduction to Linear Algebra (5th ed.), Chapter 4'
+    - 'Lynch & Park, Modern Robotics, Chapter 3'
+  tags:
+    - Matrix Multiplication
+    - Orthogonal Matrix
+    - SO(3)
+    - Norm Preservation
+
+- id: mc_q02
+  domain_id: math_code
+  primary_node_id: mc_linalg_svd
+  secondary_node_ids:
+    - llm_sft_mechanics
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    某实权重矩阵 $W \in \mathbb{R}^{m \times n}$（设 $m \ge n$）的奇异值分解为 $W = U \Sigma V^\top$，奇异值按降序排列 $\sigma_1 \ge \sigma_2 \ge \dots \ge \sigma_n \ge 0$。在模型压缩或 LoRA 低秩分析中，取截断分解 $W_r = \sum_{i=1}^{r} \sigma_i u_i v_i^\top$（$1 \le r < n$）作为秩不超过 $r$ 的近似。根据 Eckart-Young-Mirsky 定理，关于最优近似误差 $\|W - W_r\|_F$ 与 $\|W - W_r\|_2$，以下哪项正确？
+  options:
+    - id: A
+      text: |-
+        $\|W - W_r\|_F = \sum_{i=r+1}^{n} \sigma_i$，且 $\|W - W_r\|_2 = \sigma_{r+1}$（分别为被丢弃奇异值之和与最大值）
+      is_correct: false
+      misconception: |-
+        把 Frobenius 范数误记为核范数（Nuclear Norm，奇异值之和 $\sum_i \sigma_i$）；Frobenius 范数是平方和开方 $\sqrt{\sum_i \sigma_i^2}$。
+    - id: B
+      text: |-
+        $\|W - W_r\|_F = \sqrt{\sum_{i=r+1}^{n} \sigma_i^2}$，且 $\|W - W_r\|_2 = \sigma_r$（后者等于被保留的最小奇异值）
+      is_correct: false
+      misconception: |-
+        混淆了保留项与截断项下标：$\sigma_r$ 是被保留的最小奇异值，而被丢弃奇异值中最大的是 $\sigma_{r+1}$。
+    - id: C
+      text: |-
+        截断 SVD 仅在 Frobenius 范数下取得全局最优，在谱范数下一般不存在闭式最优低秩近似
+      is_correct: false
+      misconception: |-
+        误以为 Eckart-Young-Mirsky 定理仅适用于光滑的 Frobenius 范数；实际上它对所有酉不变范数（含谱范数与核范数）都成立。
+    - id: D
+      text: |-
+        $\|W - W_r\|_F = \sqrt{\sum_{i=r+1}^{n} \sigma_i^2}$，且 $\|W - W_r\|_2 = \sigma_{r+1}$
+      is_correct: true
+      rationale: |-
+        正交矩阵 $U, V$ 保持 Frobenius 范数与谱范数不变，残差矩阵 $W - W_r$ 的非零奇异值恰为 $\sigma_{r+1}, \dots, \sigma_n$。
+  explanation: |-
+    由于 $U$ 和 $V$ 都是正交矩阵，误差矩阵可写为：
+    $$W - W_r = U \operatorname{diag}(0, \dots, 0, \sigma_{r+1}, \dots, \sigma_n) V^\top$$
+    利用正交不变性立刻得到：
+    - **Frobenius 范数**：$\|W - W_r\|_F = \sqrt{\sum_{i=r+1}^{n} \sigma_i^2}$，因此保留的“能量比例”（与 PCA 方差解释率一致）为 $\frac{\sum_{i=1}^r \sigma_i^2}{\sum_{i=1}^n \sigma_i^2}$。
+    - **谱范数**：$\|W - W_r\|_2 = \max_{\|x\|_2=1} \|(W - W_r)x\|_2 = \sigma_{r+1}$。
+    在理解 LoRA 表达能力与视觉编码器特征压缩时，奇异值衰减越快，低秩近似 $W_r$（或低秩增量 $\Delta W = BA$）的损失越小；若谱较平坦，则需要更高的秩 $r$。
+  references:
+    - 'Golub & Van Loan, Matrix Computations (4th ed.), Theorem 2.4.8'
+    - 'Hu et al. (2021), LoRA: Low-Rank Adaptation of Large Language Models'
+  tags:
+    - SVD
+    - Eckart-Young
+    - PCA
+    - LoRA
+
+- id: mc_q03
+  domain_id: math_code
+  primary_node_id: mc_linalg_svd
+  secondary_node_ids:
+    - llm_sft_mechanics
+    - emb_vla_finetune_grounding
+  difficulty: 4
+  type: scenario_diagnosis
+  stem: |-
+    某团队在微调 VLA 的预训练线性层 $W_0 \in \mathbb{R}^{2048 \times 2048}$ 时使用 LoRA：
+    $$W = W_0 + \frac{\alpha}{r} B A, \quad A \in \mathbb{R}^{r \times 2048},\; B \in \mathbb{R}^{2048 \times r}$$
+    他们做了三组对照实验（均用 AdamW，学习率与 $r=8, \alpha=16$ 相同）：
+    - **组 1**：$A \sim \text{Kaiming Uniform},\; B = 0$，训练正常下降。
+    - **组 2**：为避免“浪费第 0 步”，改为 $A = 0$ 且 $B = 0$，结果多轮训练后 loss 完全不动，检查发现 $A, B$ 范数始终为 $0$。
+    - **组 3**：在组 1 收敛后对 $W_0$ 做 SVD，条件数高达 $\kappa(W_0) \approx 10^4$；目标精细插孔任务主要依赖 $W_0$ 的**尾部奇异方向**（第 1500~2000 阶）调整，但实际学到的 $\Delta W$ 仍高度集中在前若干奇异方向，精度卡在瓶颈；将秩从 $r=8$ 提高到 $r=64$ 后验证集成功率明显上升。
+
+    以下哪项诊断最准确？
+  options:
+    - id: A
+      text: |-
+        组 2 中双零初始化使第 0 步输出扰动消失并触发 `NaN`；组 3 应先将 $W_0$ 奇异值全截断为相等常数，才能消除尾部不可微现象
+      is_correct: false
+      misconception: |-
+        组 1 在第 0 步同样满足 $\Delta W = 0$，这恰恰保证无损启动而不会产生 `NaN`；且线性层梯度对权重完全可微，不存在“尾部奇异向量不可微”。
+    - id: B
+      text: |-
+        组 2 若启用 AdamW 仍应自动跳出零点，因分母 $\epsilon$ 会打破对称；组 3 增大 $r$ 有效仅因 $\alpha/r$ 变小等价于降低学习率
+      is_correct: false
+      misconception: |-
+        AdamW 的更新分子为 $\hat{m}_t$，当梯度恒为 $0$ 时分子严格为零，分母 $\epsilon$ 无法产生更新方向；且增大 $r$ 实质上拓宽了 $\Delta W$ 可表达子空间的维数上限。
+    - id: C
+      text: |-
+        组 2 中 $\nabla_A \mathcal{L}$ 与 $\nabla_B \mathcal{L}$ 同为零导致锁死；组 3 受低秩与病态谱限制难覆盖尾部方向
+      is_correct: true
+      rationale: |-
+        双零初始化造成 $\nabla_A = s B^\top G = 0$ 与 $\nabla_B = s G A^\top = 0$ 的对称锁死；而高条件数预训练层在低秩约束下难以及时拟合分布在尾部奇异子空间的任务增量。
+    - id: D
+      text: |-
+        组 1 中第 0 步 $A$ 和 $B$ 的梯度均非零且同时更新；组 3 说明任务特征与 $W_0$ 毫无关系，只能丢弃 $W_0$ 从零训练才能学到有效表示
+      is_correct: false
+      misconception: |-
+        组 1 在第 0 步因 $B=0$ 仍有 $\nabla_A \mathcal{L} = 0$，只有 $B$ 先获得非零梯度脱离原点，第 1 步起 $A$ 才会收到非零梯度；此外提高秩或改进初始化即可缓解尾部瓶颈。
+  explanation: |-
+    记缩放因子 $s = \alpha/r$，损失对完整权重的梯度为 $G = \frac{\partial \mathcal{L}}{\partial W}$，则 LoRA 两因子的梯度为：
+    $$\nabla_B \mathcal{L} = s G A^\top, \qquad \nabla_A \mathcal{L} = s B^\top G$$
+    1. **组 2 锁死机理**：标准初始化（$B=0, A\neq 0$）第 0 步保证 $\Delta W=0$ 不破坏预训练权重，同时 $\nabla_B \mathcal{L} \neq 0$ 使 $B$ 先离开零点，下一步 $A$ 才接收到非零梯度。若 $A=B=0$，二者梯度永远为 $0$，SGD 和 AdamW 均无法启动更新。
+    2. **组 3 病态谱与低秩瓶颈**：高条件数 $\kappa(W_0) = \sigma_{\max}/\sigma_{\min} \approx 10^4$ 意味着各奇异方向尺度极度失衡。受限于 $\operatorname{rank}(\Delta W) \le r$，更新在早期容易被强梯度主导的方向占据；当精细控制任务所需变化量 $\Delta W^*$ 主要落在 $W_0$ 的尾部子空间或具有较高有效秩时，极低秩 $r=8$ 会欠适应，提高 $r$（或结合 DoRA / rsLoRA / 全量微调）才能扩展子空间覆盖。
+  references:
+    - 'Hu et al. (2021), LoRA: Low-Rank Adaptation of Large Language Models'
+    - 'Kalajdzievski (2023), A Rank Stabilization Scaling Factor for Fine-Tuning with LoRA'
+  tags:
+    - LoRA
+    - Condition Number
+    - SVD
+    - Zero Initialization
+
+- id: mc_q04
+  domain_id: math_code
+  primary_node_id: mc_matrix_calc
+  secondary_node_ids:
+    - mc_pytorch_autograd
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    设某线性策略头前向计算为 $y = x W^\top + b$，其中输入特征 $x \in \mathbb{R}^{B \times D_{\text{in}}}$，权重 $W \in \mathbb{R}^{D_{\text{out}} \times D_{\text{in}}}$，偏置 $b \in \mathbb{R}^{D_{\text{out}}}$，标量损失为 $\mathcal{L}(y)$。反向传播得到上游梯度 $G = \frac{\partial \mathcal{L}}{\partial y} \in \mathbb{R}^{B \times D_{\text{out}}}$。关于参数梯度 $\frac{\partial \mathcal{L}}{\partial W}$ 与 $\frac{\partial \mathcal{L}}{\partial b}$ 的正确表达式与形状，以下哪项准确？
+  options:
+    - id: A
+      text: |-
+        $\frac{\partial \mathcal{L}}{\partial W} = G^\top x \in \mathbb{R}^{D_{\text{out}} \times D_{\text{in}}}$，$\frac{\partial \mathcal{L}}{\partial b} = \sum_{i=1}^{B} G_{i,:} \in \mathbb{R}^{D_{\text{out}}}$
+      is_correct: true
+      rationale: |-
+        参数梯度形状必与原参数严格一致：$(D_{\text{out}}, B) \times (B, D_{\text{in}}) \to (D_{\text{out}}, D_{\text{in}})$，广播相加的偏置梯度则需沿 batch 维求和。
+    - id: B
+      text: |-
+        $\frac{\partial \mathcal{L}}{\partial W} = x^\top G \in \mathbb{R}^{D_{\text{in}} \times D_{\text{out}}}$，$\frac{\partial \mathcal{L}}{\partial b} = \frac{1}{B}\sum_{i=1}^{B} G_{i,:} \in \mathbb{R}^{D_{\text{out}}}$
+      is_correct: false
+      misconception: |-
+        将 $W$ 的形状误当成 $(D_{\text{in}}, D_{\text{out}})$（混淆了 `nn.Linear` 内部权重布局），且误对偏置梯度取了额外的 batch 均值（若 $\mathcal{L}$ 已对 batch 求均，则均值已含在 $G$ 中）。
+    - id: C
+      text: |-
+        $\frac{\partial \mathcal{L}}{\partial W} = G x \in \mathbb{R}^{B \times D_{\text{in}}}$，$\frac{\partial \mathcal{L}}{\partial b} = G \in \mathbb{R}^{B \times D_{\text{out}}}$
+      is_correct: false
+      misconception: |-
+        忽略了标量损失对参数张量求导的形状不变性原则：反向传播必须沿样本维 $B$ 聚合，而不是保留 batch 维得到与参数形状不符的张量。
+    - id: D
+      text: |-
+        $\frac{\partial \mathcal{L}}{\partial W} = G^\top x \in \mathbb{R}^{D_{\text{out}} \times D_{\text{in}}}$，$\frac{\partial \mathcal{L}}{\partial b} = \sum_{j=1}^{D_{\text{out}}} G_{:,j} \in \mathbb{R}^{B}$
+      is_correct: false
+      misconception: |-
+        偏置求和轴写反了：前向时 $b$ 沿第 0 维（batch 维）广播，反向时梯度必须沿被广播的第 0 维求和以恢复形状 $(D_{\text{out}},)$。
+  explanation: |-
+    手推或检查反向传播代码时，最可靠的校验准则是**形状对齐原则**：对于标量损失 $\mathcal{L}$，任何参数张量 $\theta$ 的梯度 $\frac{\partial \mathcal{L}}{\partial \theta}$ 必与 $\theta$ 具有完全相同的形状。
+    由微分的迹恒等式可得：
+    $$d\mathcal{L} = \langle G, dy \rangle = \operatorname{tr}\big(G^\top (x\, dW^\top + \mathbf{1}_B db^\top)\big) = \operatorname{tr}\big((G^\top x)^\top dW\big) + \Big(\sum_{i=1}^{B} G_{i,:}\Big)^\top db$$
+    从而立刻读出：
+    - $\frac{\partial \mathcal{L}}{\partial W} = G^\top x$，形状 $(D_{\text{out}}, D_{\text{in}})$，与 `nn.Linear.weight` 一致；
+    - $\frac{\partial \mathcal{L}}{\partial b} = \sum_{i=1}^B G_{i,:}$，形状 $(D_{\text{out}},)$，遵循“前向哪里广播，反向哪里求和”。
+  references:
+    - 'Petersen & Pedersen, The Matrix Cookbook'
+    - 'Goodfellow et al., Deep Learning, Chapter 6.5'
+  tags:
+    - Chain Rule
+    - Matrix Calculus
+    - Linear Layer
+    - Gradient Shape
+
+- id: mc_q05
+  domain_id: math_code
+  primary_node_id: mc_matrix_calc
+  secondary_node_ids:
+    - emb_fk_ik_jacobian
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    对 7 自由度机械臂的正运动学函数 $p = \text{FK}(q) \in \mathbb{R}^3$（$q \in \mathbb{R}^7$），在当前构型 $q_0$ 处的 Jacobian 矩阵为 $J(q_0) = \frac{\partial p}{\partial q}\big|_{q_0} \in \mathbb{R}^{3 \times 7}$。若 $J(q_0)$ 的最小奇异值 $\sigma_{\min}(J) \to 0$（接近运动学奇异构型），从一阶线性近似与控制敏感度角度看，这意味着什么？
+  options:
+    - id: A
+      text: |-
+        关节空间所有方向的速度都会被放大到无穷大，此时末端无法在任何三维方向上产生有效线速度
+      is_correct: false
+      misconception: |-
+        误把某个奇异值趋近零等价于全空间丧失运动能力；实际上仅对应最小奇异值的左奇异方向 $u_3$ 丧失一阶可达速度，其余方向仍可正常运动。
+    - id: B
+      text: |-
+        正运动学函数 $p = \text{FK}(q)$ 在该构型处变得不再连续，因此解析求导得到的矩阵元素会出现 `NaN`
+      is_correct: false
+      misconception: |-
+        奇异构型处 $\text{FK}(q)$ 依然无限次光滑可微，问题出在 Jacobian 秩亏（$\sigma_{\min} \to 0$）导致其伪逆 $J^+$ 的奇异值 $1/\sigma_{\min} \to \infty$，而非前向本身不连续。
+    - id: C
+      text: |-
+        沿最小奇异向量方向末端几乎无法瞬时移动，若强行逆解该方向微小目标速度，所需关节速度会急剧飙升
+      is_correct: true
+      rationale: |-
+        由 $\dot{p} = J \dot{q}$ 可知，当 $\sigma_3 \to 0$ 时，左奇异方向 $u_3$ 上难以产生速度，伪逆 $\dot{q} = J^+ \dot{p}$ 会按 $1/\sigma_3$ 放大该方向分量导致关节速度爆炸。
+    - id: D
+      text: |-
+        由于 $J(q_0)$ 是长方阵（$3 \times 7$），只要 $q$ 的维度大于 $p$ 的维度，就一定不会出现奇异构型与速度发散
+      is_correct: false
+      misconception: |-
+        冗余自由度（$n > m$）可以提供零空间规避奇异性，但并不自动杜绝奇异构型；例如机械臂完全伸直时，所有关节的瞬时末端速度依然可能退化共面。
+  explanation: |-
+    对 $J(q_0) \in \mathbb{R}^{3 \times 7}$ 做 SVD：$J = \sum_{i=1}^{3} \sigma_i u_i v_i^\top$。一阶微分速度关系为：
+    $$\dot{p} = J(q_0)\dot{q} = \sum_{i=1}^{3} \sigma_i (v_i^\top \dot{q})\, u_i$$
+    - **正向（灵敏度）**：当 $\sigma_3 \to 0$ 时，无论关节速度 $\dot{q}$ 如何组合，末端在 $u_3$ 方向上产生的瞬时速度分量都趋近于 $0$（如手臂完全伸直时无法继续沿臂长方向外伸）。
+    - **逆向（IK 病态放大）**：标准最小二乘逆解 $\dot{q} = J^+ \dot{p} = \sum_{i=1}^3 \frac{1}{\sigma_i} (u_i^\top \dot{p})\, v_i$ 会把 $u_3$ 方向的哪怕微小误差放大 $1/\sigma_3$ 倍，引起关节剧烈抖动甚至越界。工程中通常使用阻尼最小二乘（DLS）：$J^\top (JJ^\top + \lambda^2 I)^{-1}$，将奇异值增益平滑限制为 $\frac{\sigma_i}{\sigma_i^2 + \lambda^2}$。
+  references:
+    - 'Lynch & Park, Modern Robotics, Chapter 5'
+    - 'Buss (2004), Introduction to Inverse Kinematics with Jacobian Transpose, Pseudoinverse and Damped Least Squares'
+  tags:
+    - Jacobian
+    - Singularity
+    - Inverse Kinematics
+    - Sensitivity
+
+- id: mc_q06
+  domain_id: math_code
+  primary_node_id: mc_matrix_calc
+  secondary_node_ids:
+    - mc_pytorch_autograd
+  difficulty: 3
+  type: multi_choice
+  stem: |-
+    设可微向量函数 $f: \mathbb{R}^n \to \mathbb{R}^m$ 在点 $x$ 处的 Jacobian 为 $J \in \mathbb{R}^{m \times n}$，另设二次可微标量损失 $\mathcal{L}: \mathbb{R}^n \to \mathbb{R}$ 的 Hessian 为 $H = \nabla^2 \mathcal{L}(x) \in \mathbb{R}^{n \times n}$。在自动微分与深度学习优化中，以下哪些说法是**正确**的？（多选）
+  options:
+    - id: A
+      text: |-
+        当输入维度 $n \gg m$（如百万参数网络输出标量损失 $m=1$）时，前向模式（JVP）只需 1 次传播即可求得完整梯度
+      is_correct: false
+      misconception: |-
+        说反了：前向模式一次 JVP 计算一列 $J v$，求全梯度需 $n$ 次前向；反向模式（VJP）一次计算一行 $u^\top J$，对标量损失 $m=1$ 只需 1 次反向。
+    - id: B
+      text: |-
+        反向模式自动微分（VJP）一次反向传播计算 $u^\top J$（$u \in \mathbb{R}^m$），因此标量损失 $m=1$ 时只需 1 次反向即可得到全部 $n$ 个偏导
+      is_correct: true
+      rationale: |-
+        取 $u = 1 \in \mathbb{R}^1$ 时，VJP $u^\top J$ 直接给出行向量 $\nabla_x \mathcal{L}(x)^\top \in \mathbb{R}^{1 \times n}$，计算量与 $n$ 的维度数无关（仅为前向的常数倍）。
+    - id: C
+      text: |-
+        对任意非凸深度学习损失函数，其 Hessian 矩阵 $H$ 在所有参数点处都一定是半正定矩阵（所有特征值 $\ge 0$）
+      is_correct: false
+      misconception: |-
+        仅凸二次可微函数的 Hessian 处处半正定；非凸神经网络损失曲面充满鞍点与负曲率方向，$H$ 通常同时存在正、负特征值。
+    - id: D
+      text: |-
+        在无需显式构造 $O(n^2)$ 完整 Hessian 的情况下，可用一次梯度求导再做一次 JVP 或 VJP 计算 Hessian-Vector Product（$Hv$）
+      is_correct: true
+      rationale: |-
+        因为 $Hv = \frac{d}{dx}(\nabla \mathcal{L}(x))\, v = \nabla_x(\nabla \mathcal{L}(x)^\top v)$，利用 Pearlmutter 技巧只需常数倍单次反传的算力与 $O(n)$ 显存。
+  explanation: |-
+    前向模式（JVP）、反向模式（VJP）与二阶曲率（Hessian）是自动微分的核心概念：
+    - **JVP vs VJP**：JVP 沿输入切向量 $v \in \mathbb{R}^n$ 计算 $Jv$，适合输入少、输出多（$n \ll m$，如少数参数对高维状态求导）；VJP 沿输出余切向量 $u \in \mathbb{R}^m$ 计算 $u^\top J$，适合输入多、输出少（$m \ll n$，如标量损失对海量权重求梯度）。
+    - **Hessian 性质**：对于二次连续可微函数，$H$ 对称（Schwarz 定理），但在非凸神经网络中通常是不定矩阵，存在负特征值对应鞍点逃逸方向。
+    - **Hessian-Vector Product**：在 TRPO 自然梯度等二阶优化中，直接存储 $H$ 需要 $O(n^2)$ 显存根本不可行，而借助 HVP $Hv = \nabla_x (\nabla \mathcal{L}(x)^\top v)$ 可在 $O(n)$ 显存内精确计算（如 `torch.func.jvp` + `grad`）。
+  references:
+    - 'Baydin et al. (2018), Automatic Differentiation in Machine Learning: a Survey'
+    - 'Pearlmutter (1994), Fast Exact Multiplication by the Hessian'
+  tags:
+    - VJP
+    - JVP
+    - Hessian
+    - HVP
+    - Autograd
+
+- id: mc_q07
+  domain_id: math_code
+  primary_node_id: mc_prob_info
+  secondary_node_ids:
+    - ml_loss_contrastive
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    设离散概率分布 $P$（真实标签/专家动作分布）与 $Q$（策略模型预测分布）定义在同一支撑集上，熵、交叉熵与 KL 散度分别记为 $H(P)$、$H(P, Q)$ 与 $D_{\mathrm{KL}}(P \| Q)$。关于它们的关系与基本性质，以下哪项正确？
+  options:
+    - id: A
+      text: |-
+        $D_{\mathrm{KL}}(P \| Q) = H(P, Q) + H(P)$，且因对称性始终满足 $D_{\mathrm{KL}}(P \| Q) = D_{\mathrm{KL}}(Q \| P)$
+      is_correct: false
+      misconception: |-
+        符号与对称性均错：正确关系是减号 $H(P, Q) - H(P)$，且 KL 散度一般不对称，不能当作距离度量使用。
+    - id: B
+      text: |-
+        交叉熵 $H(P, Q)$ 的全局最小值为 $0$，无论真实分布 $P$ 的熵 $H(P)$ 是否大于 $0$
+      is_correct: false
+      misconception: |-
+        忽略了 $H(P, Q) = H(P) + D_{\mathrm{KL}}(P \| Q) \ge H(P)$；只有当 $P$ 是确定性 one-hot 分布（$H(P)=0$）时最小值才为 $0$。
+    - id: C
+      text: |-
+        当某类别满足 $P(x) > 0$ 而模型给出 $Q(x) = 0$ 时，交叉熵 $H(P, Q)$ 会自然平滑为 $0$ 而忽略该样本
+      is_correct: false
+      misconception: |-
+        当 $P(x) > 0$ 且 $Q(x) \to 0^+$ 时，$-P(x)\log Q(x) \to +\infty$，反而会产生无穷大惩罚与数值溢出。
+    - id: D
+      text: |-
+        $H(P, Q) = H(P) + D_{\mathrm{KL}}(P \| Q)$，KL 非负且不对称；固定 $P$ 时最小化交叉熵等价最小化 KL
+      is_correct: true
+      rationale: |-
+        由定义直接拆分可得 $H(P, Q) - H(P) = \sum_x P(x)\log\frac{P(x)}{Q(x)} = D_{\mathrm{KL}}(P\|Q) \ge 0$（Gibbs 不等式），固定 $P$ 时 $H(P)$ 为常数。
+  explanation: |-
+    交叉熵、熵与 KL 散度的核心关系是：
+    $$H(P, Q) = -\sum_x P(x)\log Q(x) = \underbrace{-\sum_x P(x)\log P(x)}_{H(P)} + \underbrace{\sum_x P(x)\log \frac{P(x)}{Q(x)}}_{D_{\mathrm{KL}}(P \| Q)}$$
+    1. **非负性（Gibbs 不等式）**：由 Jensen 不等式（$\log$ 为凹函数）可得 $D_{\mathrm{KL}}(P \| Q) \ge 0$，当且仅当 $P = Q$（几乎处处）时取等号。
+    2. **不对称性**：$D_{\mathrm{KL}}(P \| Q)$ 与 $D_{\mathrm{KL}}(Q \| P)$ 的积分权重分布完全不同（一个是 $P$，一个是 $Q$），因此优化行为截然相反。
+    3. **训练等价性**：在分类或离散动作 Token 克隆（如 RT-2 / OpenVLA）中，数据分布 $P$ 固定，$H(P)$ 是常数，最小化交叉熵严格等价于最小化 $D_{\mathrm{KL}}(P \| Q)$。
+  references:
+    - 'Cover & Thomas, Elements of Information Theory, Chapter 2'
+    - 'Bishop, Pattern Recognition and Machine Learning, Section 1.6'
+  tags:
+    - Cross-Entropy
+    - KL Divergence
+    - Information Theory
+    - Gibbs Inequality
+
+- id: mc_q08
+  domain_id: math_code
+  primary_node_id: mc_prob_info
+  secondary_node_ids:
+    - emb_diffusion_flow_policy
+    - rl_continuous_sac_td3
+  difficulty: 3
+  type: single_choice
+  stem: |-
+    某机器人抓取任务中，专家数据分布 $P(a|s)$ 呈对称双峰（绕左侧绕障或绕右侧绕障都成功，中间撞障）。现用容量受限的**单峰高斯策略** $Q_\theta(a|s)$ 拟合该分布，分别比较最小化前向 KL $D_{\mathrm{KL}}(P \| Q_\theta)$（对应标准行为克隆 MLE）与最小化反向 KL $D_{\mathrm{KL}}(Q_\theta \| P)$（常见于最大熵 RL / 变分推断）。关于二者学到的策略行为，以下哪项最准确？
+  options:
+    - id: A
+      text: |-
+        前向 KL 会主动丢弃其中一个峰值并集中覆盖另一峰，反向 KL 则会把概率均值摊平在双峰中间的撞障区域
+      is_correct: false
+      misconception: |-
+        把前向 KL 与反向 KL 的覆盖特性完全写反了：前向 KL 为 mode-covering，反向 KL 为 mode-seeking。
+    - id: B
+      text: |-
+        前向 KL 倾向覆盖所有专家峰（可能将均值落在中间低概率撞障区），反向 KL 倾向锁定单一高密度峰以避开低概率区
+      is_correct: true
+      rationale: |-
+        前向 KL 按 $P$ 加权，凡 $P>0$ 处 $Q_\theta$ 不敢趋零，导致均值覆盖双峰之间；反向 KL 按 $Q_\theta$ 加权，在 $P\approx 0$ 的障碍区若 $Q_\theta>0$ 代价极高，迫使其缩向单峰。
+    - id: C
+      text: |-
+        只要优化至收敛，前向 KL 与反向 KL 对单峰高斯 $Q_\theta$ 都会得到完全相同的最优均值位置，只是方差大小略有差异
+      is_correct: false
+      misconception: |-
+        当模型族 $Q_\theta$ 表达能力不足以包含双峰目标 $P$ 时，两种散度的投影最优解在均值位置上会本质分叉：一个是均值覆盖在两峰之间，一个是锁在单峰。
+    - id: D
+      text: |-
+        反向 KL 会因为 $Q_\theta$ 在双峰中间取零导致梯度消失而无法训练，因此工业界模仿学习普遍用反向 KL，强化学习普遍用前向 KL
+      is_correct: false
+      misconception: |-
+        不仅实际应用说反（标准 BC/MLE 等价前向 KL，而变分推断/SAC 最大熵目标含反向 KL），而且 $Q_\theta$ 在低概率区趋零正是反向 KL 的目标结果，而非训练失败。
+  explanation: |-
+    前向 KL 与反向 KL 的本质区别源于**期望对哪个分布求取**：
+    1. **前向 KL（Mode-Covering，零避免 Zero-Avoiding）**：
+       $$D_{\mathrm{KL}}(P \| Q_\theta) = \mathbb{E}_{a \sim P}\!\left[\log \frac{P(a)}{Q_\theta(a)}\right]$$
+       在任何有专家数据（$P(a)>0$）的地方，若 $Q_\theta(a) \to 0$ 惩罚将趋于 $+\infty$。因此单峰高斯不得不撑开方差把两侧峰值都包进来，导致均值恰好落在正中间撞障（这就是具身模仿学习中经典的多峰平均崩溃问题，促使 ACT / Diffusion Policy 出现）。
+    2. **反向 KL（Mode-Seeking，零强迫 Zero-Forcing）**：
+       $$D_{\mathrm{KL}}(Q_\theta \| P) = \mathbb{E}_{a \sim Q_\theta}\!\left[\log \frac{Q_\theta(a)}{P(a)}\right]$$
+       在目标密度极低的撞障区域（$P(a) \approx 0$），只要策略敢分配概率 $Q_\theta(a)>0$ 就会遭受巨大惩罚，因此策略宁可放弃另一侧模态，也要收紧到某一个安全的高密度峰上。
+  references:
+    - 'Bishop, Pattern Recognition and Machine Learning, Section 10.1.2'
+    - 'Chi et al. (2023), Diffusion Policy: Visuomotor Policy Learning via Action Diffusion'
+  tags:
+    - Forward KL
+    - Reverse KL
+    - Mode-Covering
+    - Mode-Seeking
+
+- id: mc_q09
+  domain_id: math_code
+  primary_node_id: mc_prob_info
+  secondary_node_ids:
+    - gw_vae_vq
+    - emb_act_chunking_cvae
+  difficulty: 4
+  type: multi_choice
+  stem: |-
+    在 ACT 机器人策略的 CVAE 模块（条件变量简化省略，仅记动作块为 $x$、风格潜变量为 $z$、先验为 $p(z)=\mathcal{N}(0, I)$、编码器变分后验为 $q_\phi(z|x)$、解码器为 $p_\theta(x|z)$）中，证据下界（ELBO）写作：
+    $$\mathcal{L}_{\mathrm{ELBO}}(\theta, \phi; x) = \mathbb{E}_{z \sim q_\phi(z|x)}[\log p_\theta(x|z)] - D_{\mathrm{KL}}\!\left(q_\phi(z|x) \,\|\, p(z)\right)$$
+    关于 ELBO 的推导及训练中常见的**后验坍塌（Posterior Collapse）**现象，以下哪些结论是**正确**的？（多选，5 选 3）
+  options:
+    - id: A
+      text: |-
+        对数边缘似然满足精确恒等式 $\log p_\theta(x) = \mathcal{L}_{\mathrm{ELBO}}(\theta, \phi; x) + D_{\mathrm{KL}}(q_\phi(z|x) \| p_\theta(z|x))$
+      is_correct: true
+      rationale: |-
+        利用 Jensen 不等式或直接贝叶斯展开即可证明该恒等式；由于 KL 非负，ELBO 严格是 $\log p_\theta(x)$ 的下界，且 gap 恰好是近似后验与真实后验的反向 KL。
+    - id: B
+      text: |-
+        因为 $D_{\mathrm{KL}}(q_\phi(z|x) \| p_\theta(z|x))$ 恒小于 $0$，最大化 ELBO 相当于在最小化 $\log p_\theta(x)$ 的上界
+      is_correct: false
+      misconception: |-
+        KL 散度恒非负而非恒负；ELBO 是对数边缘似然的下界（Lower Bound）而非上界，最大化 ELBO 既推高似然又收紧近似后验差距。
+    - id: C
+      text: |-
+        当出现后验坍塌时，编码器退化为 $q_\phi(z|x) \approx p(z)$，此时 KL 项趋近 $0$，潜变量 $z$ 与输入动作块 $x$ 的互信息趋于消失
+      is_correct: true
+      rationale: |-
+        当 $q_\phi(z|x)$ 变得与 $x$ 无关而等于先验 $p(z)$ 时，$D_{\mathrm{KL}}(q_\phi\|p) \to 0$，且平均 KL 本身是互信息 $I_q(x; z)$ 的上界，解码器实质上忽略了 $z$。
+    - id: D
+      text: |-
+        为了彻底根除后验坍塌，应该进一步增大 KL 惩罚权重 $\beta$（如 $\beta \gg 10$），迫使 $q_\phi(z|x)$ 更严格地贴合先验 $p(z)$
+      is_correct: false
+      misconception: |-
+        增大 $\beta$ 反而会加剧后验坍塌，因为更重的 KL 惩罚会直接把 $q_\phi(z|x)$ 压死在先验 $p(z)$ 上；缓解方法通常包括 KL Annealing、Free Bits 或降低解码器自回归泄露能力。
+    - id: E
+      text: |-
+        若解码器 $p_\theta(x|z)$ 自身表达能力极强（例如强自回归 Transformer 仅靠条件历史就能低误差重构 $x$），会显著诱发后验坍塌
+      is_correct: true
+      rationale: |-
+        强解码器无需依赖 $z$ 即可把重构项做到很高，优化器于是“走捷径”直接令 $q_\phi(z|x) = p(z)$ 来白赚零 KL 代价，导致潜变量失效。
+  explanation: |-
+    从 $\log p_\theta(x) = \log \int q_\phi(z|x) \frac{p_\theta(x, z)}{q_\phi(z|x)} dz$ 出发，结合 $\frac{p_\theta(x,z)}{p_\theta(x)} = p_\theta(z|x)$ 可直接推出精确分解：
+    $$\log p_\theta(x) = \underbrace{\mathbb{E}_{q_\phi}[\log p_\theta(x|z)] - D_{\mathrm{KL}}(q_\phi(z|x) \| p(z))}_{\mathcal{L}_{\mathrm{ELBO}}} + \underbrace{D_{\mathrm{KL}}(q_\phi(z|x) \| p_\theta(z|x))}_{\ge 0}$$
+    因此 ELBO 既是 $\log p_\theta(x)$ 的下界，其与真值的差距也严格等于后验近似误差。
+    在 ACT / VAE 等机器人多模态策略训练中，**后验坍塌**表现为 $D_{\mathrm{KL}}(q_\phi(z|x) \| p(z)) \to 0$，本质原因是解码器无需 $z$ 也能低成本拟合重构（如条件信息过强或 $\beta$ 过大），此时潜空间丧失区分不同抓取风格/模态的能力。实践中常用 KL Annealing（逐步升温 $\beta$）、Free Bits 下限或适度约束解码器容量来避免坍塌。
+  references:
+    - 'Kingma & Welling (2014), Auto-Encoding Variational Bayes'
+    - 'Zhao et al. (2023), Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware (ACT)'
+  tags:
+    - ELBO
+    - Posterior Collapse
+    - CVAE
+    - ACT
+
+- id: mc_q10
+  domain_id: math_code
+  primary_node_id: mc_sampling_mc
+  secondary_node_ids:
+    - gw_vae_vq
+    - rl_continuous_sac_td3
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    在用 PyTorch 实现 VAE 编码器或 SAC 连续高斯策略时，设网络输出均值 $\mu_\theta$ 和标准差 $\sigma_\theta$ 并构造 `dist = torch.distributions.Normal(mu, sigma)`。随后需要采样动作或潜变量并计算下游损失对 $\theta$ 的梯度。关于 `dist.sample()` 与 `dist.rsample()` 的核心区别，以下哪项正确？
+  options:
+    - id: A
+      text: |-
+        `sample()` 与 `rsample()` 都会保留对 $\mu_\theta, \sigma_\theta$ 的计算图，只是 `rsample()` 会额外返回该样本对应的对数概率
+      is_correct: false
+      misconception: |-
+        `sample()` 内部被 `torch.no_grad()` 包裹，直接切断梯度流；且二者返回的都是采样张量本身，对数概率需单独调用 `dist.log_prob(z)`。
+    - id: B
+      text: |-
+        `rsample()` 通过在 `sample()` 之后调用 `.requires_grad_(True)` 强行恢复计算图，但会导致梯度估计出现系统性偏差
+      is_correct: false
+      misconception: |-
+        单纯设置 `requires_grad_(True)` 只会把采样张量变成孤立叶子节点，根本无法把梯度回传给 $\mu_\theta, \sigma_\theta$；重参数化是用确定性函数加外生噪声构造真实无偏路径。
+    - id: C
+      text: |-
+        `sample()` 断开梯度；`rsample()` 用 $z = \mu + \sigma \odot \epsilon$ 保留可微路径
+      is_correct: true
+      rationale: |-
+        重参数化技巧将随机性转移到与参数无关的标准噪声 $\epsilon$ 上，使采样结果成为 $\mu_\theta, \sigma_\theta$ 的可微确定性函数，从而允许 pathwise 梯度正常回传。
+    - id: D
+      text: |-
+        `rsample()` 仅改变随机数生成种子而提升并行速度，梯度传回 $\theta$ 实际上完全依赖后续调用的 `dist.log_prob(z)` 实现
+      is_correct: false
+      misconception: |-
+        混淆了 Score Function（REINFORCE）与重参数化（Pathwise）两类梯度估计：SAC 的 Q 值路径求导 `q(s, rsample())` 并不需要 `log_prob` 项就能对策略参数传梯度。
+  explanation: |-
+    在随机计算图中，直接从含参分布 $p_\theta(z)$ 采样出的张量 $z \sim p_\theta(z)$ 不存在对 $\theta$ 的可微边，因此在 PyTorch 中：
+    - `dist.sample()` 在 `no_grad` 下执行，得到的张量 `grad_fn=None`，后续损失 `loss(z).backward()` 对 `mu` 与 `sigma` 的梯度为 `None`（或 `0`），策略/编码器完全不学习。
+    - `dist.rsample()` 使用**重参数化技巧（Reparameterization Trick）**：
+      $$z = \mu_\theta + \sigma_\theta \odot \epsilon, \qquad \epsilon \sim \mathcal{N}(0, I)$$
+      随机性被隔离到不含参数的 $\epsilon$ 中，$z$ 关于 $\mu_\theta$ 和 $\sigma_\theta$ 完全光滑可微（$\frac{\partial z}{\partial \mu} = 1$, $\frac{\partial z}{\partial \sigma} = \epsilon$），是 VAE 与 SAC 训练中最常见的低方差梯度路径。
+  references:
+    - 'Kingma & Welling (2014), Auto-Encoding Variational Bayes'
+    - 'PyTorch Docs: torch.distributions.Distribution.rsample'
+  tags:
+    - Reparameterization
+    - rsample
+    - VAE
+    - SAC
+
+- id: mc_q11
+  domain_id: math_code
+  primary_node_id: mc_sampling_mc
+  secondary_node_ids:
+    - rl_offpolicy_triad
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    在离线策略评估（OPE）或 PPO/Off-Policy RL 中，若想用行为策略 $q(a)$ 采样的样本 $a_1, \dots, a_N \sim q$ 来估计目标策略 $p(a)$ 下的期望回报 $\mathbb{E}_{a \sim p}[f(a)]$，可使用重要性采样（Importance Sampling）估计量 $\hat{\mu}_{\mathrm{IS}} = \frac{1}{N} \sum_{i=1}^N \frac{p(a_i)}{q(a_i)} f(a_i)$。关于该估计量的无偏性与风险，以下哪项正确？
+  options:
+    - id: A
+      text: |-
+        满足支撑覆盖（$pf \neq 0 \Rightarrow q > 0$）时严格无偏，但高价值处 $q$ 极小会导致方差爆炸
+      is_correct: true
+      rationale: |-
+        积分换元要求所有 $p(a)f(a) \neq 0$ 处分母 $q(a)>0$ 以保证无偏；然而二阶矩含权重平方 $p(a)^2/q(a)$，小分母会使方差严重发散。
+    - id: B
+      text: |-
+        只要目标策略 $p$ 和行为策略 $q$ 均归一化为概率分布，即使某些 $p(a) > 0$ 处 $q(a) = 0$，估计量 $\hat{\mu}_{\mathrm{IS}}$ 依然严格无偏
+      is_correct: false
+      misconception: |-
+        若 $q$ 在 $p(a)f(a) \neq 0$ 处为零，采样过程永远无法访问这些区域，期望积分会系统性漏项而产生不可消除的偏差。
+    - id: C
+      text: |-
+        即使在任意两个差异巨大的分布 $p$ 与 $q$ 之间，重要性采样比值 $w_i = p(a_i)/q(a_i)$ 的方差也始终不会高于直接从 $p$ 采样的方差
+      is_correct: false
+      misconception: |-
+        虽然好的提议分布 $q(a) \propto p(a)|f(a)|$ 可以降方差，但当 $q$ 与 $p$ 严重偏离时，权重比值的极大值会导致有效样本量（ESS）骤降至接近 1，方差远超直接采样。
+    - id: D
+      text: |-
+        对重要性权重做自归一化（Weighted IS，除以 $\sum_i w_i$）可以彻底消除方差爆炸，同时保持有限样本下估计量完全无偏
+      is_correct: false
+      misconception: |-
+        自归一化重要性采样（SNIS）能显著降低方差，但代价是在有限样本下会引入偏差（仅具渐近一致性 $N \to \infty$），并非无偏。
+  explanation: |-
+    重要性采样的无偏性来自概率测度的恒等变换：
+    $$\mathbb{E}_{a \sim q}\!\left[\frac{p(a)}{q(a)} f(a)\right] = \int \frac{p(a)}{q(a)} f(a)\, q(a)\, da = \int p(a) f(a)\, da = \mathbb{E}_{a \sim p}[f(a)]$$
+    这一步**必须要求支撑集覆盖**：凡是 $p(a)f(a) \neq 0$ 的区域都要满足 $q(a) > 0$。
+    然而，即使严格无偏，其二阶矩为 $\mathbb{E}_{a \sim q}\!\left[\frac{p(a)^2}{q(a)^2} f(a)^2\right] = \mathbb{E}_{a \sim p}\!\left[\frac{p(a)}{q(a)} f(a)^2\right]$。一旦行为策略 $q$ 在目标策略 $p$ 偏好区域密度很低，比值 $w_i = p(a_i)/q(a_i)$ 会出现极端长尾值，在多步轨迹中连乘 $\prod_t w_t$ 更会导致方差指数爆炸——这正是 PPO 采取 Ratio Clip、Offline RL 避免长视界直接 IS 的核心数学动机。
+  references:
+    - 'Owen, Monte Carlo Theory, Methods and Examples, Chapter 9'
+    - 'Sutton & Barto, Reinforcement Learning (2nd ed.), Section 5.5'
+  tags:
+    - Importance Sampling
+    - Variance
+    - Off-Policy
+    - Support Coverage
+
+- id: mc_q12
+  domain_id: math_code
+  primary_node_id: mc_sampling_mc
+  secondary_node_ids:
+    - rl_pg_gae
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: |-
+    某初学者用 REINFORCE 训练机器人抓取策略（所有成功轨迹回报为 $+100$，失败轨迹回报为 $+90$），发现梯度估计方差极高、训练曲线剧烈抖动。于是他想引入基线（Baseline）$b$ 构造梯度估计：
+    $$\hat{g} = \big(R(\tau) - b\big)\, \nabla_\theta \log \pi_\theta(a_t \mid s_t)$$
+    同事给出了几种设计方案，若目标是**在不引入任何梯度偏差的前提下显著降低方差**，以下哪项诊断与选择最正确？
+  options:
+    - id: A
+      text: |-
+        为最大化降方差效果，应令基线 $b(s_t, a_t) = Q^\pi(s_t, a_t)$ 显式依赖当前采样动作 $a_t$，这仍然严格保持策略梯度无偏
+      is_correct: false
+      misconception: |-
+        一旦 $b$ 依赖当前动作 $a_t$，$\mathbb{E}_{a_t \sim \pi}[b(s_t, a_t)\nabla_\theta \log \pi_\theta(a_t|s_t)]$ 一般不再等于 $0$，会引入系统性偏差（需额外修正项）。
+    - id: B
+      text: |-
+        引入任何非零常数基线 $b$（如 $b = 95$）都会使成功与失败动作的相对梯度符号反转，从而直接破坏期望最优策略方向
+      is_correct: false
+      misconception: |-
+        恰恰相反：对常数基线 $b=95$，成功动作权变为 $+5$、失败变为 $-5$，这只是利用 $\mathbb{E}[\nabla_\theta \log \pi]=0$ 减去零期望噪声，期望梯度完全不变且不再盲目拉升失败动作概率。
+    - id: C
+      text: |-
+        去掉基线改为对所有回报整体除以 $100$ 并取正值即可等价实现降方差；基线只有配合 `rsample()` 使用时才具有无偏性质
+      is_correct: false
+      misconception: |-
+        缩放因子只是等价调节学习率，若全部回报为正，每条采样动作仍都会被拉高概率，方差居高不下；且 REINFORCE 基线无偏性源于 Score Function 恒等式，与 `rsample()` 无关。
+    - id: D
+      text: |-
+        选用不依赖当前动作 $a_t$ 的基线（如 $V^\pi(s_t)$ 或 $95$），利用 $\mathbb{E}[\nabla \log \pi]=0$ 无偏降方差
+      is_correct: true
+      rationale: |-
+        当 $b$ 与当前采样动作 $a_t$ 独立时，可提到对 $a_t$ 的期望外，余下 $\mathbb{E}_{a_t \sim \pi_\theta}[\nabla_\theta \log \pi_\theta(a_t|s_t)] = 0$，因此严格无偏且将回报中心化以大幅降方差。
+  explanation: |-
+    利用概率归一化 $\sum_{a} \pi_\theta(a|s) = 1$ 对 $\theta$ 求导，立刻得到 Score Function 零期望恒等式：
+    $$\mathbb{E}_{a_t \sim \pi_\theta}[\nabla_\theta \log \pi_\theta(a_t | s_t)] = \sum_{a_t} \pi_\theta(a_t|s_t) \frac{\nabla_\theta \pi_\theta(a_t|s_t)}{\pi_\theta(a_t|s_t)} = \nabla_\theta \sum_{a_t} \pi_\theta(a_t|s_t) = 0$$
+    因此，对于**任何不依赖当前采样动作 $a_t$ 的基线** $b(s_t)$，都有：
+    $$\mathbb{E}_{a_t \sim \pi_\theta}\big[b(s_t)\nabla_\theta \log \pi_\theta(a_t | s_t)\big] = b(s_t)\cdot \mathbb{E}_{a_t \sim \pi_\theta}[\nabla_\theta \log \pi_\theta(a_t|s_t)] = 0$$
+    在本例中，若不用基线，成功（$+100$）和失败（$+90$）都拿到巨大的正权重，谁被采到就拼命拉高谁的概率，梯度噪声极重。减去仅依赖状态（或常数）的基线 $b \approx 95$ 后，变为 $+5$ 与 $-5$（优势函数 $A = Q - V$ 的直觉），期望梯度丝毫不变，但方差骤降。
+  references:
+    - 'Williams (1992), Simple Statistical Gradient-Following Algorithms for Connectionist Reinforcement Learning'
+    - 'Sutton & Barto, Reinforcement Learning (2nd ed.), Section 13.4'
+  tags:
+    - REINFORCE
+    - Baseline
+    - Control Variate
+    - Variance Reduction
+
+- id: mc_q13
+  domain_id: math_code
+  primary_node_id: mc_optim_dynamics
+  secondary_node_ids:
+    - mc_matrix_calc
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    考虑一个呈狭长峡谷状的二次损失面 $L(w_1, w_2) = 0.5\, w_1^2 + 50\, w_2^2$（$w_2$ 方向曲率远大于 $w_1$ 方向）。使用普通 SGD（Vanilla SGD）优化时，参数常在陡峭的 $w_2$ 方向剧烈来回震荡，而在平坦的 $w_1$ 方向爬行极慢。引入经典动量（SGD with Momentum）后为何能显著改善这一现象？
+  options:
+    - id: A
+      text: |-
+        动量项会显式求取并存储完整的 Hessian 逆矩阵，从而把狭长峡谷直接变换为曲率完全各向同性的正圆碗面
+      is_correct: false
+      misconception: |-
+        动量仍是纯一阶方法，只维护与参数同形状的指数滑动平均速度向量 $v_t$，从不构造或求逆 Hessian 矩阵。
+    - id: B
+      text: |-
+        指数移动平均会抵消 $w_2$ 方向交替正负的震荡梯度，同时累加 $w_1$ 方向同号一致的梯度以加速前进
+      is_correct: true
+      rationale: |-
+        动量速度 $v_t = \beta v_{t-1} + g_t$ 如同低通滤波器：正负交替的横向分量互相抵消减小振幅，而持续同号的纵向分量不断叠加形成稳步加速。
+    - id: C
+      text: |-
+        动量相当于按参数坐标逐维计算梯度的二阶矩并除以 $\sqrt{v_t}$，因此本质上与 Adam 优化器完全等价
+      is_correct: false
+      misconception: |-
+        逐维除以梯度均方根是 RMSProp / Adam 的自适应缩放机制，标准 SGD+Momentum 并不做梯度幅度归一化。
+    - id: D
+      text: |-
+        动量将最大允许稳定学习率强制限制为普通 SGD 的 $1/10$，纯粹依靠更小步长把所有方向的震荡压制下来
+      is_correct: false
+      misconception: |-
+        动量并非靠单纯缩小步长取胜；如果只是把普通 SGD 学习率除以 10，平坦方向 $w_1$ 会变得更慢，而动量是在抑制横向震荡的同时加速纵向收敛。
+  explanation: |-
+    经典动量（Polyak Heavy Ball）的迭代公式为：
+    $$v_t = \beta v_{t-1} + g_t, \qquad \theta_{t+1} = \theta_t - \eta v_t \quad (\beta \in [0, 1))$$
+    在狭长峡谷 $L(w_1, w_2) = 0.5 w_1^2 + 50 w_2^2$ 上：
+    - **陡峭方向（$w_2$）**：每步梯度符号频繁正负翻转，指数平均时正负分量相互抵消，横向震荡幅度显著衰减；
+    - **平坦方向（$w_1$）**：每步梯度方向一致同号，持续累积后的稳态速度可放大到约 $\frac{1}{1-\beta}$ 倍（如 $\beta=0.9$ 时达 10 倍），从而在不引爆陡峭方向的前提下更快穿过峡谷底部。
+  references:
+    - 'Polyak (1964), Some methods of speeding up the convergence of iteration methods'
+    - 'Goh (2017), Why Momentum Really Works (Distill)'
+  tags:
+    - SGD
+    - Momentum
+    - Ravine Oscillation
+    - Optimization Dynamics
+
+- id: mc_q14
+  domain_id: math_code
+  primary_node_id: mc_optim_dynamics
+  secondary_node_ids:
+    - ml_generalization_reg
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    在训练 Transformer / VLA 策略时，工程上几乎总是选择 `torch.optim.AdamW` 而非带 `weight_decay` 的旧式 `torch.optim.Adam`（即在损失里显式加 $\frac{\lambda}{2}\|\theta\|_2^2$ 的 L2 正则）。关于 **AdamW（解耦权重衰减）** 与 **Adam+L2** 的本质区别，以下哪项正确？
+  options:
+    - id: A
+      text: |-
+        在普通 SGD 下 L2 正则与权重衰减也不等价，唯有切换到 AdamW 之后两者在数学上才严格完全等价
+      is_correct: false
+      misconception: |-
+        事实恰好相反：在固定学习率的普通 SGD 下，L2 正则（$\theta - \eta(g + \lambda\theta)$）与权重衰减（$(1-\eta\lambda)\theta - \eta g$）严格等价；恰恰是在自适应优化器 Adam 中二者不再等价。
+    - id: B
+      text: |-
+        AdamW 完全移除了二阶矩自适应分母 $\sqrt{\hat{v}_t}$，因此实质上退化成了带有固定系数收缩项的 SGD+Momentum
+      is_correct: false
+      misconception: |-
+        AdamW 完整保留了 Adam 的一阶矩、二阶矩与偏差修正项，仅将权重衰减项 $-\eta\lambda\theta_{t-1}$ 从梯度归一化分母中解耦出来。
+    - id: C
+      text: |-
+        Adam+L2 会把 $\lambda\theta$ 除以 $\sqrt{\hat{v}_t}$；AdamW 将衰减移至分母外直接按比例收缩权重
+      is_correct: true
+      rationale: |-
+        Adam+L2 对历史梯度幅值大的参数缩放权重衰减力度，而 AdamW 直接执行 $\theta_t \leftarrow (1-\eta\lambda)\theta_{t-1} - \eta \frac{\hat{m}_t}{\sqrt{\hat{v}_t}+\epsilon}$，使正则力度与梯度尺度解耦。
+    - id: D
+      text: |-
+        AdamW 的唯一改进是把所有权重衰减集中施加在 `LayerNorm` 缩放参数与偏置 `bias` 上，对主线性权重不执行衰减
+      is_correct: false
+      misconception: |-
+        实践做法恰好相反：权重衰减主要施加在二维矩阵权重上，而通常显式排除 `LayerNorm`/`RMSNorm` 的权重和 `bias` 参数。
+  explanation: |-
+    对比二者单步更新公式便一目了然：
+    - **Adam + L2 正则**：先令 $g_t' = g_t + \lambda \theta_{t-1}$，再整体送入动量 $m_t$ 与二阶矩 $v_t$ 估计，因此权重衰减项也被除以了 $\sqrt{\hat{v}_t} + \epsilon$：历史梯度越大的参数，实际受到的衰减反而越弱，使得正则强度与梯度尺度和学习率强耦合。
+    - **AdamW（Decoupled Weight Decay）**：一、二阶矩只统计纯粹的数据梯度 $g_t$，权重衰减直接作为独立收缩步施加：
+      $$\theta_t = \theta_{t-1} - \eta \left(\frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon} + \lambda \theta_{t-1}\right)$$
+      这样所有参数均按一致的比例 $\eta\lambda$ 衰减，既恢复了权重衰减的本来含义，也使超参数（学习率 $\eta$ 与衰减率 $\lambda$）更易于独立调优。
+  references:
+    - 'Loshchilov & Hutter (2019), Decoupled Weight Decay Regularization (ICLR)'
+  tags:
+    - AdamW
+    - Weight Decay
+    - L2 Regularization
+    - Decoupling
+
+- id: mc_q15
+  domain_id: math_code
+  primary_node_id: mc_optim_dynamics
+  secondary_node_ids:
+    - ml_lr_schedules_warmup
+  difficulty: 3
+  type: multi_choice
+  stem: |-
+    Adam 优化器在时间步 $t \ge 1$ 维护如下状态（初始 $m_0 = 0, v_0 = 0$）：
+    $$m_t = \beta_1 m_{t-1} + (1 - \beta_1) g_t, \qquad v_t = \beta_2 v_{t-1} + (1 - \beta_2) g_t^2$$
+    $$\hat{m}_t = \frac{m_t}{1 - \beta_1^t}, \qquad \hat{v}_t = \frac{v_t}{1 - \beta_2^t}, \qquad \theta_t = \theta_{t-1} - \eta \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon}$$
+    关于 Adam 的**偏差修正（Bias Correction）**与**自适应步长动力学**，以下哪些判断是**正确**的？（多选，5 选 3）
+  options:
+    - id: A
+      text: |-
+        当训练步数 $t$ 极大（如 $t \to \infty$）时，偏差修正系数 $1/(1-\beta_2^t)$ 会不断发散至无穷大，因此必须在后期手动关闭
+      is_correct: false
+      misconception: |-
+        因 $0 < \beta_2 < 1$，当 $t \to \infty$ 时 $\beta_2^t \to 0$，所以 $1/(1-\beta_2^t) \to 1$，偏差修正在后期会自动平滑退化为恒等映射，无需手动关闭。
+    - id: B
+      text: |-
+        若省略 $\hat{v}_t = v_t / (1-\beta_2^t)$，在常见的 $\beta_2 = 0.999$ 且 $t=1$ 时，$v_1$ 会严重低估真实二阶矩（缩水约 1000 倍），易引起初期更新步长异常偏大
+      is_correct: true
+      rationale: |-
+        $v_1 = (1 - 0.999) g_1^2 = 0.001 g_1^2$，由于初值 $v_0=0$ 带来强烈零偏置，开方后分母偏小约 $\sqrt{1000}\approx 31.6$ 倍，若无修正初期步长会剧烈放大。
+    - id: C
+      text: |-
+        在平稳梯度分布下，$\hat{m}_t / \sqrt{\hat{v}_t}$ 可近似看作逐维信噪比（SNR），使不同量级梯度（如浅层/深层、稀疏特征）获得大致同尺度的有效更新步长
+      is_correct: true
+      rationale: |-
+        分子是均值估计，分母是均方根估计，比值无量纲且在梯度噪声较大（高方差、低 SNR）时自动缩减有效步长，在方向一致（高 SNR）时接近 $\pm 1$。
+    - id: D
+      text: |-
+        即便加入了偏差修正，若训练极早期仅见到极少数噪声大或分布剧变的 mini-batch，二阶矩 $\hat{v}_t$ 的估计方差仍很高，这正是配合 Learning Rate Warmup 的重要动机之一
+      is_correct: true
+      rationale: |-
+        偏差修正只消除了期望上的零偏置（$\mathbb{E}[v_t]$ 偏小），却不能减少前几步有效样本数过少导致的高估计方差；Warmup 可让自适应分母在低步长下平稳预热。
+    - id: E
+      text: |-
+        因为 $\hat{m}_t / \sqrt{\hat{v}_t}$ 对所有方向都做了严格牛顿二阶逆 Hessian 预条件，Adam 在任意病态非对角二次函数上都能一步直达全局最优点
+      is_correct: false
+      misconception: |-
+        Adam 仅估计逐坐标对角二阶矩（梯度平方的 EMA），既忽略参数间非对角相关性，也不是精确 Hessian 逆矩阵，不可能一步收敛到病态二次型最优点。
+  explanation: |-
+    将递推式展开可得 $v_t = (1-\beta_2)\sum_{i=1}^{t} \beta_2^{t-i} g_i^2$。若假设梯度二阶矩平稳 $\mathbb{E}[g_i^2] \equiv \mu_2$，则：
+    $$\mathbb{E}[v_t] = \mu_2 (1 - \beta_2) \sum_{i=1}^{t} \beta_2^{t-i} = \mu_2 (1 - \beta_2^t)$$
+    由于零初始化 $v_0=0$，早期 $v_t$ 会严重低估真实二阶矩（$t=1, \beta_2=0.999$ 时仅剩千分之一），因此必须除以 $(1 - \beta_2^t)$；后期 $t \gg 1/(1-\beta_2)$ 时 $\beta_2^t \to 0$，修正项自然趋近于 $1$。
+    此外需分清**偏差**与**方差**：偏差修正解决了期望偏小，但第 1~100 步有效样本极少、$\hat{v}_t$ 波动大，因此工程中普遍结合 LR Warmup 避免初期参数被噪声击飞。
+  references:
+    - 'Kingma & Ba (2015), Adam: A Method for Stochastic Optimization (ICLR)'
+    - 'Liu et al. (2020), On the Variance of the Adaptive Learning Rate and Beyond (RAdam)'
+  tags:
+    - Adam
+    - Bias Correction
+    - Warmup
+    - Adaptive Curvature
+
+- id: mc_q16
+  domain_id: math_code
+  primary_node_id: mc_numerical_stab
+  secondary_node_ids:
+    - ml_mixed_precision
+  difficulty: 1
+  type: single_choice
+  stem: |-
+    在混合精度训练 VLA 或扩散策略时，许多团队从 FP16 切换到 BF16 后显著减少了 `NaN` 报错。以下关于 FP16 与 BF16 的浮点位宽设计差异，以及为何代码直接计算 `torch.log(prob)` 在 `prob = 0.0` 时容易产生 `-inf` / `NaN` 的说明，哪项正确？
+  options:
+    - id: A
+      text: |-
+        BF16 具有 8 位指数（范围大、尾数少）；`log(0)` 得 `-inf`，后续运算易传染为 `NaN`
+      is_correct: true
+      rationale: |-
+        FP16 为 5 位指数+10 位尾数（最大值约 65504，极易溢出），BF16 为 8 位指数+7 位尾数（范围接近 FP32，约为 $3.4\times 10^{38}$）；而 `0 * (-inf)` 或 `-inf + inf` 会立即产生 `NaN`。
+    - id: B
+      text: |-
+        BF16 比 FP16 多出 3 位尾数位因此数值分辨率更高，且在 IEEE 754 规范中 `log(0)` 被安全定义为 `0.0` 不会出现异常
+      is_correct: false
+      misconception: |-
+        把 BF16 的优势记反了：BF16 是牺牲了 3 位尾数（7 vs 10）换取 3 位指数（8 vs 5），分辨率低于 FP16 但范围远大于 FP16；且 `log(0)` 为 `-inf` 而非 `0.0`。
+    - id: C
+      text: |-
+        FP16 与 BF16 具有完全相同的指数范围（最大值均约 65504），BF16 更少出现 `NaN` 只是因为 GPU 底层自动对其梯度开启了 Loss Scaling
+      is_correct: false
+      misconception: |-
+        FP16 只有 5 位指数极易上下溢，才需要动态 Loss Scaling；BF16 凭借 8 位指数位拥有与 FP32 同量级的动态范围，通常无需 Loss Scaling。
+    - id: D
+      text: |-
+        BF16 之所以更稳，是因为其总位宽为 24 位高于 FP16 的 16 位；而 `log(0)` 返回 `NaN` 仅仅在输入张量为整型时才会发生
+      is_correct: false
+      misconception: |-
+        BF16 与 FP16 总位宽都是 16 位（1+8+7 vs 1+5+10）；浮点张量下 `torch.log(torch.tensor(0.0))` 会直接返回 `-inf`，反向梯度 $1/0$ 更是直接得到 `inf`/`NaN`。
+  explanation: |-
+    三种常见浮点格式对比（符号位 + 指数位 + 尾数位）：
+    - **FP32**：1 + 8 + 23（最大值 $\approx 3.4 \times 10^{38}$，十进制有效精度约 7 位）
+    - **FP16**：1 + 5 + 10（最大值仅 $65504$，最小正正规数 $\approx 6.1 \times 10^{-5}$，极易上溢为 `inf` 或梯度下溢为 `0`）
+    - **BF16**：1 + 8 + 7（最大值同样 $\approx 3.4 \times 10^{38}$，有效精度约 2~3 位）
+    因此 BF16 大幅降低了训练中上溢/下溢概率（无需繁琐的 FP16 动态 Loss Scaling），但要注意它的**尾数精度更低**，大数加小数仍易舍入消失（Swamping），主权重与优化器状态仍应保持 FP32。同时，任何概率先做 `softmax` 再取 `log` 若下溢为 `0.0`，`log(0.0) = -inf` 及其导数 $1/0$ 会迅速污染整张计算图为 `NaN`，工程中应使用融合算子（如 `F.log_softmax`、`F.cross_entropy`）或显式 `clamp_min`。
+  references:
+    - 'Kalamkar et al. (2019), A Study of BFLOAT16 for Deep Learning Training'
+    - 'IEEE Standard for Floating-Point Arithmetic (IEEE 754)'
+  tags:
+    - FP16
+    - BF16
+    - IEEE 754
+    - Log Zero
+
+- id: mc_q17
+  domain_id: math_code
+  primary_node_id: mc_numerical_stab
+  secondary_node_ids:
+    - ml_loss_contrastive
+  difficulty: 2
+  type: code_debug
+  stem: |-
+    下面是一段计算离散动作分类交叉熵损失的 PyTorch 函数。在常规小随机输入上运行正常，但当策略训练后期个别动作 logit 增大到 `100.0`（FP32）或 `15.0`（FP16）时，返回的损失突然变成 `NaN` 或 `inf`。请定位最核心的根因及正确修复方式。
+  code_snippet: |-
+    import torch
+
+    def action_ce_loss(logits: torch.Tensor, target_idx: torch.Tensor) -> torch.Tensor:
+        # logits: (B, num_bins), target_idx: (B,)
+        exp_vals = torch.exp(logits)
+        denom = exp_vals.sum(dim=-1, keepdim=True)
+        probs = exp_vals / denom
+        log_probs = torch.log(probs)
+        bsz = logits.shape[0]
+        picked = log_probs[torch.arange(bsz, device=logits.device), target_idx]
+        return -picked.mean()
+
+    logits = torch.tensor([[100.0, 2.0, -3.0]], dtype=torch.float32)
+    targets = torch.tensor([0], dtype=torch.long)
+    loss = action_ce_loss(logits, targets)
+    print(loss)  # tensor(nan)
+  options:
+    - id: A
+      text: |-
+        `torch.arange` 创建的索引与 `target_idx` 数据类型冲突导致越界读取垃圾内存，改为 `targets.float()` 即可解决
+      is_correct: false
+      misconception: |-
+        高级索引要求整型 `long` 类型，改为 `float` 会直接触发 `IndexError`；此处 `nan` 源自指数运算上溢而非索引类型不匹配。
+    - id: B
+      text: |-
+        因为 `-picked.mean()` 对一维标量张量求均值触发除零，改写为 `return -picked.sum()` 即可消除数值异常
+      is_correct: false
+      misconception: |-
+        `picked` 的长度为 `bsz = 1` 而非 `0`，求均值不会除零；当 `log_probs` 中元素已是 `-inf`/`nan` 时，无论是 `mean` 还是 `sum` 结果仍是 `nan`。
+    - id: C
+      text: |-
+        先计算 `probs = exp_vals / denom` 时只要提前执行一次 `logits = logits / logits.norm()` 强制单位化即可严格等价修复
+      is_correct: false
+      misconception: |-
+        对 logits 做 L2 归一化会彻底改变分布温度与分类概率（不等价），Softmax 平移不变性只允许减去常数标量 $m$ 而非除以范数。
+    - id: D
+      text: |-
+        `torch.exp(100.0)` 上溢为 `inf` 致 `inf/inf = nan`；应减行最大值 `m` 用 LogSumExp 计算
+      is_correct: true
+      rationale: |-
+        利用平移不变性 $\log \sum_j e^{z_j} = m + \log \sum_j e^{z_j - m}$ 可使最大指数项恒为 $e^0 = 1$，彻底杜绝上溢并避免先求 `probs` 再取 `log` 导致的下溢。
+  explanation: |-
+    在 FP32 中，$e^{89} \approx 4.5 \times 10^{38}$ 就已超过最大可表示值 $3.4 \times 10^{38}$（FP16 中仅 $e^{11.1} \approx 65504$ 即上溢！）。代码中 `logits = [100.0, 2.0, -3.0]` 时：
+    1. `exp_vals` 变为 `[inf, 7.389, 0.050]`，`denom` 变为 `inf`；
+    2. `probs = inf / inf = nan`（另外，即便最大值不溢出，极小项也可能下溢为 `0.0`，随后 `torch.log(0.0) = -inf`）。
+    **标准修复（LogSumExp 技巧）**：利用恒等式（令 $m = \max_j z_j$）：
+    $$\log \operatorname{softmax}(z)_k = (z_k - m) - \log \sum_j \exp(z_j - m)$$
+    这样所有指数的输入均 $\le 0$，保证 $\exp(\cdot) \in [0, 1]$ 且至少有一项恒等于 $1$，分母恒 $\ge 1$，同时绝不显式产生 `probs` 再取 `log`。实际工程中应直接调用融合算子 `torch.nn.functional.cross_entropy(logits, target_idx)`。
+  references:
+    - 'Goodfellow et al., Deep Learning, Section 4.1 (Overflow and Underflow)'
+    - 'PyTorch Docs: torch.nn.functional.log_softmax'
+  tags:
+    - LogSumExp
+    - Softmax Overflow
+    - Numerical Stability
+    - Cross-Entropy
+
+- id: mc_q18
+  domain_id: math_code
+  primary_node_id: mc_numerical_stab
+  secondary_node_ids:
+    - rl_continuous_sac_td3
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: |-
+    你在复现 SAC 连续控制算法训练机械臂抓取，策略先从高斯分布采样 $u \sim \mathcal{N}(\mu, \sigma^2)$，再做动作压缩 $a = \tanh(u) \in [-1, 1]$，并按雅可比修正计算对数概率：
+    $$\log \pi(a|s) = \log \mathcal{N}(u; \mu, \sigma^2) - \sum_i \log\big(1 - \tanh^2(u_i)\big)$$
+    训练数百步后，策略开始趋于确定性、偶尔输出 $|u_i| \approx 12$，随后 `log_prob` 突然爆出 `inf` / `NaN` 导致 Actor 与 Critic 全部崩溃。以下哪项诊断与稳定化方案最准确？
+  options:
+    - id: A
+      text: |-
+        崩溃原因是 $u$ 的高斯密度在 $|u| = 12$ 处直接溢出超过 FP32 上限；只要改用 BF16 混合精度存储 $u$ 即可永久解决
+      is_correct: false
+      misconception: |-
+        $|u|=12$ 时高斯对数密度 $\log \mathcal{N}$ 只是一个完全正常的有限负数（约 $-72$），不会溢出；真正出问题的是 $\tanh(12)$ 舍入成精确的 `1.0` 后引发 `log(0)`。
+    - id: B
+      text: |-
+        FP32 下 `tanh(12)` 舍入为 `1.0` 引发 `log(0)`；应改用 $2(\log 2 - u - \operatorname{softplus}(-2u))$
+      is_correct: true
+      rationale: |-
+        因 $\operatorname{sech}^2(u) = \frac{4 e^{-2u}}{(1+e^{-2u})^2}$，取对数恰为 $2(\log 2 - u - \operatorname{softplus}(-2u))$，完全避免 `1 - tanh(u)^2` 的灾难性抵消与 `log(0)`。
+    - id: C
+      text: |-
+        正确修复是在每次采样后直接删去雅可比修正项 $-\sum \log(1 - a_i^2)$，因为 $\tanh$ 属于单调函数不影响熵与策略梯度方向
+      is_correct: false
+      misconception: |-
+        删去变量代换的雅可比行列式修正会严重扭曲策略熵和动作边界处的概率密度（使策略错误偏爱或逃避饱和边界），这改变了 SAC 最大熵目标本身。
+    - id: D
+      text: |-
+        崩溃根源在于 `log(1 - tanh^2(u))` 当 $u$ 较大时会变为正无穷；只要对该修正项取 `abs()` 再取 `log` 就能恢复准确梯度
+      is_correct: false
+      misconception: |-
+        由于 $1 - \tanh^2(u) \in (0, 1]$，其对数值在真实数学上严格 $\le 0$ 趋向 $-\infty$ 而非 $+\infty$，取绝对值不仅无法解决 `1 - 1.0 = 0`，还会破坏雅可比公式。
+  explanation: |-
+    在 FP32 中，$\tanh(12) \approx 0.9999999999245$，由于 FP32 尾数只有 23 位（约 7 位有效数字），`torch.tanh(12.0)` 会被舍入成精确的 `1.0`！于是 `1.0 - a**2` 遭遇严重的**灾难性抵消（Catastrophic Cancellation）**变成 `0.0`，随后 `log(0.0) = -inf`，反向梯度更是直接产生 `NaN`（即便加一个很小的 `eps = 1e-6`，在极值处也可能损失梯度精度）。
+    **标准代数等价修复**（OpenAI Spinning Up / Stable-Baselines3 常用写法）：利用恒等式
+    $$1 - \tanh^2(u) = \frac{4}{(e^u + e^{-u})^2} = \frac{4 e^{-2u}}{(1 + e^{-2u})^2}$$
+    两边取对数得到：
+    $$\log(1 - \tanh^2(u)) = 2\Big(\log 2 - u - \operatorname{softplus}(-2u)\Big)$$
+    而 PyTorch 的 `F.softplus(x)` 内部在 $x > \text{threshold}$（默认 20）时自动线性近似为 $x$ 避免 `exp(x)` 溢出，使得整条前向与反向在任意大的 $|u|$ 下都光滑稳定（注意实现时还常写作 $2(\log 2 - u - \text{softplus}(-2u))$ 对 $u \gg 0$ 与 $u \ll 0$ 同样无溢出）。
+  references:
+    - 'Haarnoja et al. (2018), Soft Actor-Critic Algorithms and Applications'
+    - 'OpenAI Spinning Up / CleanRL SAC Implementation'
+  tags:
+    - SAC
+    - Softplus
+    - Catastrophic Cancellation
+    - tanh Jacobian
+
+- id: mc_q19
+  domain_id: math_code
+  primary_node_id: mc_pytorch_autograd
+  secondary_node_ids:
+    - mc_matrix_calc
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: |-
+    某具身策略代码包含两个模块：目标网络（Target Critic）和在线策略（Actor）。初学者写了如下逻辑来计算 TD 目标与辅助日志：
+    ```python
+    target_q = reward + gamma * target_critic(next_obs, next_act).detach()
+    log_q = target_q.cpu().numpy().mean()
+    aux_loss = torch.tensor(float(actor_loss.item()), requires_grad=True) + policy_reg
+    ```
+    结果训练数百步后发现：主 `policy_reg` 正常下降，但 `actor_loss` 对应的策略主干参数梯度始终为 `0` 或 `None`，且想在全局关闭求导验证时也混淆了 `.detach()` 与 `torch.no_grad()`。以下哪项诊断最准确？
+  options:
+    - id: A
+      text: |-
+        `float(actor_loss.item())` 与 `.numpy()` 都会脱离 Autograd 图，重新包裹 `requires_grad=True` 只会新建孤立叶子张量而无法回传梯度到 Actor
+      is_correct: true
+      rationale: |-
+        `.item()` 提取 Python 标量、`.numpy()` 转为 CPU ndarray（且要求张量已 detach），都会彻底断开历史 `grad_fn`；此外 `.detach()` 只切断单个张量分支，而 `no_grad()` 禁用上下文内所有新算子的图构建。
+    - id: B
+      text: |-
+        只要给 `torch.tensor(actor_loss.item(), requires_grad=True)` 传入 `requires_grad=True`，PyTorch 就会自动追踪并把梯度回传给原 `actor_loss`
+      is_correct: false
+      misconception: |-
+        PyTorch Autograd 只追踪通过可微张量算子建立的动态计算图边；从 Python `float` 新建的张量是无 `grad_fn` 的叶子节点，不会连接任何上游网络。
+    - id: C
+      text: |-
+        `target_critic(...).detach()` 会直接冻结 `target_critic` 并使其永久无法再次接受任何前向计算，因此必须在每次反向后重新调用 `.requires_grad_(True)`
+      is_correct: false
+      misconception: |-
+        `.detach()` 仅返回一个共享底层存储但脱离计算图的新视图张量，不修改模型参数本身的 `requires_grad` 状态，也不影响后续前向调用。
+    - id: D
+      text: |-
+        `with torch.no_grad():` 与对输出调用 `.detach()` 在显存开销上完全相同，二者都会先完整保存所有中间激活值再在最后丢弃梯度边
+      is_correct: false
+      misconception: |-
+        二者显存差异巨大：单独在最终输出调用 `.detach()` 时，前向过程中所有中间激活值依然已被保存（只是最终未反传）；而 `with torch.no_grad():` 会从源头阻止创建中间反向保存缓冲区。
+  explanation: |-
+    理解 PyTorch Autograd 断梯度行为，需要区分三种常见操作：
+    1. **`.detach()`**：返回共享底层数据的视图张量，设置 `requires_grad=False` 且断开与上游计算图的连接。注意：它**不会阻止前向期间中间激活值的构建与分配**，只是让梯度在当前张量处停止回传（如仅需冻结 Critic 输出作为 TD Target 时的某一支路，同时仍可能复用同一网络另一支路的梯度）。
+    2. **`with torch.no_grad():`**：上下文内完全禁用图追踪，不保存反向所需的中间激活值，大幅省显存并加速；但若只是在纯推理验证中运行，`torch.inference_mode()` 还会进一步关闭版本计数器追踪以获得更高性能。
+    3. **`.item()` / `.numpy()`**：彻底跨出 PyTorch 计算图引擎。若再把 `.item()` 的标量结果包回 `torch.tensor(..., requires_grad=True)`，得到的只是一个孤立新叶子节点（`grad_fn=None`），上游网络权重梯度将永远为 `None`！此外直接对 `requires_grad=True` 的张量调 `.numpy()` 甚至会直接报错，必须先 `.detach().cpu().numpy()`。
+  references:
+    - 'PyTorch Docs: Autograd mechanics'
+    - 'PyTorch Docs: torch.no_grad & torch.inference_mode'
+  tags:
+    - Autograd
+    - detach
+    - no_grad
+    - numpy
+
+- id: mc_q20
+  domain_id: math_code
+  primary_node_id: mc_pytorch_autograd
+  secondary_node_ids:
+    - inf_memory_anatomy
+  difficulty: 3
+  type: code_debug
+  stem: |-
+    某同学编写了一段具身动作策略的训练循环，想累计每个 epoch 的平均损失并偶尔做一次额外辅助反传。代码在前 20 个 batch 一切正常，但随着训练步数增加，GPU 显存单调线性飙升直至触发 `CUDA out of memory`。请定位造成显存不断增长的核心代码行与原因。
+  code_snippet: |-
+    import torch
+    import torch.nn as nn
+
+    def train_epoch(model: nn.Module, loader, optimizer, device):
+        model.train()
+        total_loss = 0.0
+        history = []
+        for obs, target_act in loader:
+            obs, target_act = obs.to(device), target_act.to(device)
+            optimizer.zero_grad(set_to_none=True)
+            pred = model(obs)
+            loss = nn.functional.mse_loss(pred, target_act)
+            reg = 1e-3 * (pred[:, 1:] - pred[:, :-1]).pow(2).mean()
+            loss.backward(retain_graph=True)
+            reg.backward()
+            optimizer.step()
+            total_loss += loss
+            history.append(loss)
+        return total_loss / len(loader), history
+  options:
+    - id: A
+      text: |-
+        `optimizer.zero_grad(set_to_none=True)` 会持续在显存中堆叠新的空指针缓存，改为 `optimizer.zero_grad(set_to_none=False)` 即可释放显存
+      is_correct: false
+      misconception: |-
+        `set_to_none=True` 反而通过直接释放 `.grad` 张量引用来减少显存分配与清零开销，绝不是导致显存单调增长的原因。
+    - id: B
+      text: |-
+        `total_loss += loss` 与 `history.append(loss)` 锁住整张计算图致显存泄漏；可合并反传并记录 `.item()`
+      is_correct: true
+      rationale: |-
+        把含 `grad_fn` 的 `loss` 张量累加或存入列表会锁住整张前向计算图与全部中间激活，使内存随 batch 数线性上涨；而累加 `.detach()` 或 `.item()` 并合并一次反向即可消除。
+    - id: C
+      text: |-
+        `reg = 1e-3 * (pred[:, 1:] - pred[:, :-1]).pow(2).mean()` 使用了切片视图操作，PyTorch 在切片后永远不会回收原 `pred` 对应的 GPU 显存块
+      is_correct: false
+      misconception: |-
+        视图引用仅在张量对象自身仍存活时保留底层存储；一旦本步迭代完成且无外部列表持有 `loss`/`reg` 计算图，切片和原张量都会被立即回收。
+    - id: D
+      text: |-
+        `obs.to(device)` 与 `target_act.to(device)` 每次都创建永久常驻的 CUDA 张量，必须手动在每步末尾调用 `torch.cuda.empty_cache()` 才能修复 OOM
+      is_correct: false
+      misconception: |-
+        当循环局部变量 `obs` 在下一轮被覆写且无计算图引用时显存会自动复用；`empty_cache()` 无法回收仍被 Python 列表 `history` 和 `total_loss` 强引用的存活张量。
+  explanation: |-
+    这段代码中存在两个典型的 Autograd 计算图与显存管理失误：
+    1. **直接导致 OOM 的强引用泄漏**：`total_loss += loss` 会把上一轮含 `grad_fn` 的整张计算图串联到新一轮的 `AddBackward` 节点上，`history.append(loss)` 也保存了每一步的标量张量对象。由于 `loss` 持有 `grad_fn` 指向整棵前向图及所有层保存的激活缓冲区，GC 无法回收任何历史 batch 的中间激活，显存随步数单调暴涨！记录标量时必须使用 `loss.item()` 或 `loss.detach()`。
+    2. **不必要的 `retain_graph=True`**：原本为分别执行 `loss.backward()` 和 `reg.backward()` 才加上 `retain_graph=True`（这还会多耗费额外图存活时间，若忘记第二次释放更会滞留激活）。在不需要分拆梯度时，直接合并为 `(loss + reg).backward()` 即可在单次反传后自动释放全部计算图；而纯验证阶段则应包裹 `with torch.inference_mode():`。
+  references:
+    - 'PyTorch Docs: Frequently Asked Questions (My model reports cuda runtime error out of memory)'
+    - 'PyTorch Docs: torch.autograd.backward'
+  tags:
+    - Memory Leak
+    - retain_graph
+    - Autograd
+    - inference_mode
+
+- id: mc_q21
+  domain_id: math_code
+  primary_node_id: mc_pytorch_autograd
+  secondary_node_ids:
+    - ml_norm_residual
+  difficulty: 4
+  type: scenario_diagnosis
+  stem: |-
+    你在手撕带残差连接与 `SiLU` / `ReLU` 激活的动作解码器模块时，为了“省点显存”将残差累加改写成了原地操作（in-place）：
+    ```python
+    h = self.proj(x)
+    act = torch.nn.functional.relu(h)
+    h += self.residual(act)
+    loss = h.pow(2).mean()
+    loss.backward()
+    ```
+    前向顺利完成，但执行到 `loss.backward()` 时抛出错误：
+    `RuntimeError: one of the variables needed for gradient computation has been modified by an inplace operation: [torch.FloatTensor ...], which is output 0 of ReluBackward0 ...`
+    若改为 `y = self.proj(x); h = y + self.residual(F.relu(y))` 报错立即消失（而在另一处用 `torch.tanh` 时有时也会报同样错）。以下哪项机理诊断最准确？
+  options:
+    - id: A
+      text: |-
+        PyTorch 严格禁止在任何带 `requires_grad=True` 的网络中出现 `+=` 操作，只要前向中包含 `+=` 就必然在 `backward()` 阶段抛错
+      is_correct: false
+      misconception: |-
+        并非所有 in-place 操作都会报错；只有当某个张量已被前向算子登记保存为反向计算所必需的输入/输出，且在反传前被原地修改导致版本计数器不匹配时才会触发报错。
+    - id: B
+      text: |-
+        `h += ...` 会把 `h` 从 FP32 隐式降级为 INT32 导致 `ReLU` 反向梯度失配，因此只需显式写成 `h += self.residual(act).float()` 即可修复
+      is_correct: false
+      misconception: |-
+        `+=` 不会改变浮点张量的 dtype，问题完全在于底层存储（Storage）的 Version Counter 递增，使反向核无法安全读到前向时未篡改的张量值。
+    - id: C
+      text: |-
+        `ReLU` 前向不需要保存任何数值，报错仅因 `h.pow(2).mean()` 内部误将 `h` 的内存地址覆盖写成了 `loss` 的标量结果
+      is_correct: false
+      misconception: |-
+        `pow(2).mean()` 是标准非原地算子；真正依赖输入/输出符号掩码的是 `ReLU` 反向核，它需要保存输入或输出用于判断哪些位置导数为 1 或 0。
+    - id: D
+      text: |-
+        `relu(h)` 登记了张量引用以供反传计算导数掩码，后续 `h += ...` 改写底层存储并递增 Version Counter，反传校验版本不一致而拒绝继续
+      is_correct: true
+      rationale: |-
+        PyTorch 为每个张量维护 `_version` 计数器；若前向算子将某张量加入 `saved_tensors` 供反传使用，之后任何 in-place 改写都会令版本号递增，反传时校验失败以防静默算出错误梯度。
+  explanation: |-
+    PyTorch Autograd 的核心安全机制之一是**版本计数器（Version Counter）**：
+    - 每当某个算子在反传公式中需要用到前向的输入或输出张量时（例如 `ReLU` 反向需要判断值是否 `> 0`，`tanh` 反向需要用到输出 $1 - y^2$，`Linear` 反向需要保存输入 $x$），它会在计算图节点中记录该张量的引用以及**当时的 `_version` 快照**。
+    - 随后若执行了 `h += ...` 这类 in-place 写操作，虽然张量地址不变，底层 Storage 数据已被新值覆盖，PyTorch 会将 `_version` 递增。
+    - 调用 `loss.backward()` 时，Autograd 对比快照与当前 `_version`，发现不一致立刻抛出 `RuntimeError`——这是为了保护你，防止它默默用被篡改的数据算出看似正常实则完全失真的梯度！
+    - 修复原则：在可能被后续或前置算子 saved 的节点上使用非原地加法 `h = h + residual`（现代 PyTorch 编译器/激活重计算能更好地处理显存复用）。注意若怀疑哪个算子触发了版本冲突，可临时开启 `torch.autograd.set_detect_anomaly(True)` 精确定位。
+  references:
+    - 'PyTorch Docs: In-place operations with autograd'
+  tags:
+    - In-place
+    - Version Counter
+    - Autograd
+    - Residual Connection
+
+- id: mc_q22
+  domain_id: math_code
+  primary_node_id: mc_tensor_broadcast_attention
+  secondary_node_ids:
+    - inf_roofline_kvcache
+  difficulty: 2
+  type: single_choice
+  stem: |-
+    在实现多头注意力或机器人多相机 Token 拼接时，设张量 `x` 形状为 `(B, H, T, D)`（内存连续）。执行 `y = x.transpose(1, 2)` 得到形状 `(B, T, H, D)` 后，欲将其合并为 `(B, T, H * D)` 送入输出投影层。关于 `y.view(B, T, -1)`、`y.reshape(B, T, -1)` 与 `y.contiguous().view(B, T, -1)` 的区别，以下哪项正确？
+  options:
+    - id: A
+      text: |-
+        `transpose(1, 2)` 会立即在显存中完成物理重排并复制数据，因此 `y.view(...)` 与 `y.reshape(...)` 都能零拷贝直接成功
+      is_correct: false
+      misconception: |-
+        `transpose` 仅修改元信息（shape 与 stride）而不搬运底层数据，返回的 `y` 往往是非连续的（non-contiguous），此时直接调用 `view` 会触发 `RuntimeError`。
+    - id: B
+      text: |-
+        `y.reshape(B, T, -1)` 会原地修改 `y` 的底层 stride 而永远不产生额外显存拷贝；`y.contiguous()` 则会把张量强行迁移到 CPU 内存
+      is_correct: false
+      misconception: |-
+        `reshape` 在无法用视图表达目标形状时会隐式申请新内存并拷贝数据，并非永不拷贝；且 `.contiguous()` 仍在原设备上执行内存重排，不会迁移到 CPU。
+    - id: C
+      text: |-
+        `view` 要求兼容 stride 否则报错；`contiguous` 非连续时先拷贝；`reshape` 必要时自动复制
+      is_correct: true
+      rationale: |-
+        `.view()` 严格零拷贝且要求连续/兼容 stride；`.contiguous()` 显式在非连续时执行拷贝；`.reshape()` 等价于能 `view` 就零拷贝返回视图，否则自动返回连续副本。
+    - id: D
+      text: |-
+        无论 `y` 是否连续，`y.view(...)` 都会自动静默返回跨步错误的张量而不报错，是比 `y.reshape(...)` 更隐蔽的性能杀手
+      is_correct: false
+      misconception: |-
+        PyTorch 对不兼容 stride 的 `.view()` 会直接抛出明确的 `RuntimeError: view size is not compatible with input tensor's size and stride`，不会静默返回错误布局。
+  explanation: |-
+    PyTorch 张量把**逻辑形状（shape）**、**步长（stride）**与**一维物理存储（storage）**解耦：
+    - `x.transpose(1, 2)` 只交换了第 1、2 维的 shape 与 stride（O(1) 零拷贝操作），因此 `y` 在物理内存中不再连续（`y.is_contiguous() == False`）。
+    - **`y.view(B, T, H * D)`**：强制要求零拷贝；合并后的最后一维跨越了非连续的 `H` 与 `D` 步长，因此直接抛 `RuntimeError`。
+    - **`y.contiguous().view(B, T, H * D)`**：先显式判断连续性，若非连续则在当前设备分配新存储按逻辑顺序复制（产生显存与带宽开销），然后再做零拷贝 `view`。
+    - **`y.reshape(B, T, H * D)`**：便捷封装——兼容时返回视图（零拷贝），不兼容时自动执行复制并返回新张量（因此不要误以为 `reshape` 一定与原张量共享内存）。
+  references:
+    - 'PyTorch Docs: torch.Tensor.view vs torch.Tensor.reshape'
+  tags:
+    - view
+    - reshape
+    - contiguous
+    - Stride
+
+- id: mc_q23
+  domain_id: math_code
+  primary_node_id: mc_tensor_broadcast_attention
+  secondary_node_ids:
+    - rl_value_dqn
+  difficulty: 3
+  type: code_debug
+  stem: |-
+    下面是一段计算 Critic 价值回归（或一维标量动作损失）的 PyTorch 代码。程序运行零报错、Loss 曲线看似也在缓慢下降，但实际学到的预测值总是趋近于整个 batch 目标值的常数均值，完全无法拟合单个样本。请找出这段代码的核心根因。
+  code_snippet: |-
+    import torch
+    import torch.nn as nn
+
+    def value_mse_loss(critic: nn.Module, obs: torch.Tensor, returns: torch.Tensor) -> torch.Tensor:
+        # obs: (B, obs_dim), returns: (B,)
+        pred_v = critic(obs)
+        assert pred_v.ndim == 2 and pred_v.shape[-1] == 1
+        diff = pred_v - returns
+        sq_err = diff.pow(2)
+        return sq_err.mean()
+
+    torch.manual_seed(0)
+    critic = nn.Linear(4, 1)
+    obs = torch.randn(32, 4)
+    returns = torch.randn(32)
+    loss = value_mse_loss(critic, obs, returns)
+    print(loss.item())
+  options:
+    - id: A
+      text: |-
+        `pred_v` 形状为 `(32, 1)` 而 `returns` 为 `(32,)`，相减被隐式广播成 `(32, 32)` 的全两两差值矩阵，最优解退化为 batch 均值
+      is_correct: true
+      rationale: |-
+        按右对齐广播规则，`(B, 1) - (B,)` 会变成 `(B, 1) - (1, B) -> (B, B)`；平方均值对所有配对 $(i, j)$ 最小化，解析最优解恰好是 $\hat{v}_i \equiv \frac{1}{B}\sum_j r_j$。
+    - id: B
+      text: |-
+        `nn.Linear(4, 1)` 输出的张量不带 `grad_fn`，导致 `loss.backward()` 无法把梯度更新到线性层参数，只需改为 `nn.Linear(4, 2)`
+      is_correct: false
+      misconception: |-
+        `nn.Linear(4, 1)` 是完全正常的带梯度层，预测单个标量值就应输出 1 维；真正的失误在于 `pred_v` 未执行 `.squeeze(-1)` 导致维度隐式广播。
+    - id: C
+      text: |-
+        `diff.pow(2)` 在二维输入上会先做矩阵乘法而不是逐元素平方，应替换为 `torch.matmul(diff, diff)` 才能得到正确标量均方误差
+      is_correct: false
+      misconception: |-
+        `.pow(2)` 始终是逐元素运算而非矩阵乘法；此外把 `diff` 写成矩阵乘法也完全偏离了逐样本误差回归的目标。
+    - id: D
+      text: |-
+        `assert pred_v.ndim == 2` 会在 PyTorch 内部触发隐式 detach 机制截断计算图，把该断言删掉后损失值就会立刻恢复为样本级对齐
+      is_correct: false
+      misconception: |-
+        Python `assert` 读取 `.ndim` 和 `.shape` 都是只读元信息检查，绝不会修改或截断计算图；即使删掉断言，广播依然默默发生。
+  explanation: |-
+    这是 PyTorch 深度学习与强化学习代码里最臭名昭著的**静默广播（Silent Broadcasting）**失误之一！根据右对齐广播规则：
+    - `pred_v` 的形状为 `(B, 1)`
+    - `returns` 的形状为 `(B,)`，右对齐补 1 后视作 `(1, B)`
+    - `diff = pred_v - returns` **不会报错**，而是悄悄膨胀成 `(B, B)`，其中元素 `diff[i, j] = pred_v[i] - returns[j]`！
+    于是 `sq_err.mean()` 优化的实际上是 $\frac{1}{B^2}\sum_{i=1}^B \sum_{j=1}^B (\hat{v}_i - r_j)^2$。对其求导令导数为零可得全局最优解：
+    $$\hat{v}_i^* = \frac{1}{B}\sum_{j=1}^{B} r_j \quad (\forall i)$$
+    因此网络会“成功地”把所有样本的预测值都压向 batch 均值，loss 曲线甚至看起来很平滑！
+    **修复方法**：显式对齐形状 `pred_v = critic(obs).squeeze(-1)` 或 `returns = returns.unsqueeze(-1)`，并在关键算子前断言 `assert pred_v.shape == returns.shape`（`nn.functional.mse_loss` 同样会在广播时仅发 warning 或默默计算，必须养成严格 shape 断言习惯）。
+  references:
+    - 'PyTorch Docs: Broadcasting semantics'
+  tags:
+    - Broadcasting
+    - Shape Mismatch
+    - MSE Loss
+    - Value Function
+
+- id: mc_q24
+  domain_id: math_code
+  primary_node_id: mc_tensor_broadcast_attention
+  secondary_node_ids:
+    - mc_numerical_stab
+    - llm_attention_variants
+  difficulty: 4
+  type: code_debug
+  stem: |-
+    下面是一段手撕的多头/单头带掩码自注意力（Masked Self-Attention）实现，输入约束 `valid_mask[b, j] == True` 表示第 `b` 条序列的第 `j` 个 token 是**有效 token**（`False` 表示 padding）。测试时构造了一条包含 padding 且有极端全 padding 行的 batch（例如变长轨迹序列批量处理），发现不仅有效 token 之间的因果关注方向完全反了，而且全 padding 行的输出直接变成了 `NaN` 污染整个 batch。请定位全部两个核心根因。
+  code_snippet: |-
+    import math
+    import torch
+
+    def causal_padded_attn(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, valid_mask: torch.Tensor):
+        # q, k, v: (B, T, D), valid_mask: (B, T) bool (True = valid token)
+        B, T, D = q.shape
+        scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(D)
+        # lower triangular: True where query_pos >= key_pos
+        causal = torch.tril(torch.ones(T, T, dtype=torch.bool, device=q.device))
+        keep = causal.unsqueeze(0) & valid_mask.unsqueeze(1)
+        scores = scores.masked_fill(keep, float("-inf"))
+        weights = torch.softmax(scores, dim=-1)
+        return torch.matmul(weights, v)
+
+    q = torch.randn(2, 4, 8)
+    k = torch.randn(2, 4, 8)
+    v = torch.randn(2, 4, 8)
+    valid_mask = torch.tensor([[True, True, False, False], [False, False, False, False]])
+    out = causal_padded_attn(q, k, v, valid_mask)
+    print(torch.isnan(out).any().item())
+  options:
+    - id: A
+      text: |-
+        缩放系数误除了 `math.sqrt(D)` 应改为乘以 `D`；且 `valid_mask.unsqueeze(1)` 应改为 `valid_mask.unsqueeze(-1)` 广播到查询维后才能消除 `NaN`
+      is_correct: false
+      misconception: |-
+        缩放除以 $\sqrt{D}$ 是标准做法；仅把 Key 维 mask 挪到 Query 维会让 Padding 的 Key 被正常关注（泄露信息），并且仍未解决掩码极性反置与全 `-inf` 行 `softmax` 变 `NaN`。
+    - id: B
+      text: |-
+        `masked_fill(keep, -inf)` 极性填反屏蔽了合法位置（应为 `~keep`），且全 pad 行所有 logit 为 `-inf` 令 `softmax` 产生 `0/0 = NaN`
+      is_correct: true
+      rationale: |-
+        `masked_fill` 是在条件为 `True` 处填入替换值，传入 `keep` 恰好把合法位置填成 `-inf`；此外即使改为 `~keep`，全 `False` 的行仍整行 `-inf`，`softmax` 分子分母同为 `0` 得 `NaN`。
+    - id: C
+      text: |-
+        `torch.tril` 应替换为 `torch.triu` 才能允许当前 token 关注历史 token，同时把 `float("-inf")` 改成 `0.0` 即可杜绝全 pad 行的 `NaN`
+      is_correct: false
+      misconception: |-
+        下三角 `tril` 本身满足 `query_pos >= key_pos`（允许看历史与自己），改 `triu` 反而变成只能看未来；且把屏蔽值改为 `0.0` 后经 `exp(0)=1` 仍会分配正权重给 padding。
+    - id: D
+      text: |-
+        `float("-inf")` 与 `torch.matmul` 不兼容导致梯度爆炸，只需把 `keep` 矩阵先转为 `float32` 并改用 `torch.nn.functional.relu(scores)` 代替 `softmax`
+      is_correct: false
+      misconception: |-
+        `softmax` 之前使用 `-inf`（或极大负数）是标准掩码语义，换成 `relu` 彻底破坏概率归一化与注意力机制，更无法修复逻辑反置。
+  explanation: |-
+    手撕注意力掩码时，最常同时踩中两个深坑：
+    1. **布尔极性反置（Mask Polarity）**：代码里 `keep = causal.unsqueeze(0) & valid_mask.unsqueeze(1)` 中，`True` 表示**应该保留的合法位置**。但 `Tensor.masked_fill(mask, value)` 的语义是**在 `mask == True` 的位置填入 `value`**！传入 `keep` 反而把所有合法的历史 token 和有效 token 填成了 `-inf`，让模型只去关注未来位置和 padding。正确写法是 `scores.masked_fill(~keep, float("-inf"))`。
+    2. **全掩码行导致 `NaN`（All-Masked Row）**：在第二条样本中，`valid_mask[1]` 全为 `False`。修复为 `~keep` 后，该条样本每一行的注意力分数整行都是 `-inf`。经 `exp(-inf - (-inf)) = exp(NaN)`（或 `0 / 0`）计算后，`softmax` 输出整行 `NaN`，随后与 `v` 相乘并在反向传播时污染整个 batch 的梯度！
+    **工程修复方案**：在 `softmax` 之前检测全掩码行，或 `weights = torch.where(has_valid, weights, torch.zeros_like(weights))` / 使用 `torch.nan_to_num(weights, nan=0.0)`（并在前向与反向均验证全 pad 行输出安全为零；推荐同时配合 `F.scaled_dot_product_attention` 验证）。
+  references:
+    - 'Vaswani et al. (2017), Attention Is All You Need'
+    - 'PyTorch Docs: torch.Tensor.masked_fill & scaled_dot_product_attention'
+  tags:
+    - Causal Mask
+    - Mask Polarity
+    - Softmax NaN
+    - Padding
