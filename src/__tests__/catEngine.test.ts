@@ -6,6 +6,9 @@ import {
   classifyNodeQuadrant,
   computeCalibrationAccuracy,
   createInitialNodeStates,
+  describeNodeProgress,
+  hasFullMastery,
+  restoreRungDetails,
   selectFixedSeedExam,
   selectNextAdaptiveQuestion,
 } from '../engine/catEngine';
@@ -23,7 +26,7 @@ import {
 import { getDisplayedOptions } from '../engine/optionShuffle';
 import { scoreResponse } from '../engine/scoring';
 import { buildNodeStudyPrompt, buildPhDStudyRoadmapPrompt } from '../engine/studyPrompt';
-import type { QuestionItem, UserProfile } from '../types/benchmark';
+import type { AnswerRecord, ConfidenceLevel, QuestionItem, UserProfile } from '../types/benchmark';
 
 describe('v2 Scoring, Option Shuffling, Beginner CAT+DAG & Study Prompts', () => {
   const bundle = loadQuestionBank();
@@ -150,7 +153,7 @@ describe('v2 Scoring, Option Shuffling, Beginner CAT+DAG & Study Prompts', () =>
     expect(serialized.includes('sk-')).toBe(false);
   });
 
-  it('round-trips full 64-node / 192-question Chinese profile inside a single <3500-char browser Cookie', () => {
+  it('round-trips full 64-node / full-bank Chinese profile inside a single <3500-char browser Cookie', () => {
     const states = createInitialNodeStates(bundle.ontology.nodes);
     bundle.ontology.nodes.forEach((n, idx) => {
       const st = states[n.id];
@@ -195,12 +198,12 @@ describe('v2 Scoring, Option Shuffling, Beginner CAT+DAG & Study Prompts', () =>
     expect(decoded).not.toBeNull();
     expect(decoded!.displayName).toBe('具身师兄测试');
     expect(decoded!.profileId).toBe('prof_full_test');
-    expect(decoded!.cookieStats.totalAnswered).toBe(192);
+    expect(decoded!.cookieStats.totalAnswered).toBe(allQIds.length);
     expect(decoded!.cookieStats.alignedCount).toBe(150);
-    expect(decoded!.cookieStats.answeredQuestionIds.length).toBe(192);
+    expect(decoded!.cookieStats.answeredQuestionIds.length).toBe(allQIds.length);
     expect(
       computeCalibrationAccuracy([], decoded!.cookieStats)
-    ).toBeCloseTo(150 / 192, 4);
+    ).toBeCloseTo(150 / allQIds.length, 4);
 
     for (const n of bundle.ontology.nodes) {
       const orig = states[n.id];
@@ -289,5 +292,112 @@ describe('v2 Scoring, Option Shuffling, Beginner CAT+DAG & Study Prompts', () =>
     expect(peerCard.critiques).toBeUndefined();
     expect(peerCard.milestones).toBeUndefined();
     expect(peerCard.domainSummaries).toBeDefined();
+  });
+});
+
+describe('Direct progress and four-level retests', () => {
+  const bundle = loadQuestionBank();
+  const dag = buildDagIndex(bundle.ontology.nodes);
+  const initial = () => createInitialNodeStates(bundle.ontology.nodes);
+  const node = 'emb_frames_se3';
+  const first = bundle.questionMap.emb_q01;
+  const stamp = '2026-12-19T00:00:00.000Z';
+
+  function answer(states: ReturnType<typeof initial>, q: QuestionItem, confidence: ConfidenceLevel = 'sure',
+                  kind: 'correct' | 'skip' | 'wrong' | 'partial' = 'correct') {
+    const ids = q.options.filter(o => o.is_correct).map(o => o.id);
+    const selected = kind === 'wrong' ? [q.options.find(o => !o.is_correct)!.id]
+      : kind === 'partial' ? ids.slice(0, 1) : ids;
+    return applyAnswerToNodeStates(states, dag, q,
+      scoreResponse(q, selected, kind === 'skip', confidence), confidence, stamp);
+  }
+
+  it('credits one level without inferring whole-node mastery, even after repeat attempts', () => {
+    for (const q of bundle.questions.filter(q => q.difficulty === 1)) {
+      const s = answer(answer(initial(), q), q)[q.primary_node_id];
+      expect(describeNodeProgress(s)).toMatchObject({ quadrant: 'mastered', label: 'L1 通过' });
+      expect(hasFullMastery(s)).toBe(false);
+    }
+  });
+
+  it('reports uncertainty, guessing, misses, partial selection and skipping separately', () => {
+    expect(answer(initial(), first, 'guess')[node].rungResults?.[1]).toBe('guess');
+    expect(answer(initial(), first, 'unsure')[node].rungResults?.[1]).toBe('unsure');
+    expect(answer(initial(), first, 'sure', 'skip')[node].rungResults?.[1]).toBe('skipped');
+    expect(answer(initial(), first, 'unsure', 'wrong')[node].rungResults?.[1]).toBe('fail');
+    const multi = bundle.questions.find(q => q.type === 'multi_choice')!;
+    const partial = answer(initial(), multi, 'sure', 'partial')[multi.primary_node_id];
+    expect(partial.rungResults?.[multi.difficulty]).toBe('partial');
+    expect(partial.luckyHitFlag).toBe(false);
+    expect(classifyNodeQuadrant(partial)).toBe('shaky');
+  });
+
+  it('does not turn related-node propagation into a direct result', () => {
+    let states = initial();
+    for (const q of bundle.questions.filter(q => q.domain_id === 'embodied_ai')) states = answer(states, q);
+    const indirect = Object.values(states).filter(n => n.propagatedCount && !n.directCount);
+    expect(indirect.length).toBeGreaterThan(0);
+    for (const state of indirect) expect(classifyNodeQuadrant(state)).toBe('unexplored');
+  });
+
+  it('retests L1 to L4, repairs stale flags without deleting history, and can regress again', () => {
+    let states = answer(initial(), first, 'sure', 'wrong');
+    expect(states[node].rungResults?.[1]).toBe('mistake');
+    const answeredQuestionIds: string[] = [];
+    for (const difficulty of [1, 2, 3, 4]) {
+      const q = selectNextAdaptiveQuestion({ bundle, dag, nodeStates: states, answeredQuestionIds,
+        mode: 'targeted_deep_dive', focusNodeIds: [node], targetCount: 4 })!.question;
+      expect(q.difficulty).toBe(difficulty);
+      answeredQuestionIds.push(q.id);
+      states = answer(states, q);
+      expect(states[node].minFailedDifficulty).toBeNull();
+      expect(hasFullMastery(states[node])).toBe(difficulty === 4);
+    }
+    expect(describeNodeProgress(states[node]).label).toBe('全阶掌握');
+    expect(states[node].misconceptions).toHaveLength(1);
+    states = answer(states, first, 'guess');
+    expect(describeNodeProgress(states[node]).label).toBe('L1 猜对');
+    expect(hasFullMastery(states[node])).toBe(false);
+    states = answer(states, first);
+    expect(states[node].luckyHitFlag).toBe(false);
+    expect(hasFullMastery(states[node])).toBe(true);
+    states = answer(states, bundle.questionMap.emb_q02, 'unsure', 'wrong');
+    expect(describeNodeProgress(states[node])).toMatchObject({ quadrant: 'shaky', label: 'L2 未通过' });
+  });
+
+  it('retains the v2 answered bit positions and round-trips the new details', () => {
+    const oldIds = bundle.questions.filter(q => !q.id.startsWith('v3_'))
+      .map(q => q.id).sort((a,b) => a.localeCompare(b));
+    expect(oldIds.length).toBe(192);
+    const oldMask = new Uint8Array(24);
+    const indexes = [0, 21, 78, 124, 191];
+    for (const i of indexes) oldMask[i >> 3] |= 1 << (i & 7);
+    const oldCookie = btoa(JSON.stringify({ v: 2, id: 'old', n: 'test', a: indexes.length, c: 0,
+      q: btoa(String.fromCharCode(...oldMask)), s: {} }));
+    const restored = deserializeProfileFromCookieValue(oldCookie, bundle)!;
+    expect(restored.cookieStats.answeredQuestionIds).toEqual(indexes.map(i => oldIds[i]));
+    const states = initial();
+    states[node].directCount = 4;
+    states[node].rungResults = { 1: 'guess', 2: 'unsure', 3: 'partial', 4: 'skipped' };
+    const profile: UserProfile = { schemaVersion: '2.0.0', profileId: 'old', displayName: 'test',
+      ontologyVersion: bundle.ontology.version, createdAt: stamp, updatedAt: stamp,
+      nodeStates: states, history: [], critiques: {}, cookieStats: restored.cookieStats };
+    const encoded = serializeProfileToCookieValue(profile, bundle);
+    expect(deserializeProfileFromCookieValue(encoded, bundle)!.nodeStates[node].rungResults)
+      .toEqual(states[node].rungResults);
+  });
+
+  it('enriches a legacy ambiguous result only when the direct history is complete', () => {
+    const states = initial();
+    states[node].directCount = 1;
+    states[node].rungResults = { 1: 'shaky' };
+    restoreRungDetails(states, []);
+    expect(states[node].rungResults[1]).toBe('shaky');
+    const h: AnswerRecord = { id: 'a', sessionId: 's', questionId: first.id,
+      primaryNodeId: node, domainId: first.domain_id, type: first.type, difficulty: 1,
+      confidence: 'unsure', verdict: 'lucky_or_shaky_hit', selectedOptionIds: ['C'],
+      rawScore: 1, isDontKnow: false, timeSpentMs: 10, timestamp: stamp };
+    restoreRungDetails(states, [h]);
+    expect(states[node].rungResults[1]).toBe('unsure');
   });
 });

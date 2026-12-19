@@ -15,6 +15,7 @@ import type {
   FeedbackTiming,
   LLMConfig,
   LLMProbeRecord,
+  NodeState,
   QuestionBankBundle,
   QuestionCritique,
 } from '../types/benchmark';
@@ -24,6 +25,7 @@ import { QuestionCard } from './QuestionCard';
 interface ExamRunnerViewProps {
   bundle: QuestionBankBundle;
   session: ActiveSession;
+  nodeStates: Record<string, NodeState>;
   critiques: Record<string, QuestionCritique>;
   llmConfig: LLMConfig;
   onSubmitAnswer: (
@@ -44,6 +46,7 @@ interface ExamRunnerViewProps {
 export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
   bundle,
   session,
+  nodeStates,
   critiques,
   llmConfig,
   onSubmitAnswer,
@@ -290,6 +293,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
           displayedOptions={displayedOptions}
           node={node}
           record={submitted}
+          nodeState={nodeStates[question.primary_node_id]}
           existingCritique={critiques[question.id]}
           llmConfig={llmConfig}
           isLastQuestion={isLast}

@@ -80,13 +80,13 @@ export const SurveyMethodologyModal: React.FC<SurveyMethodologyModalProps> = ({
             </h3>
             <ul className="list-disc pl-5 space-y-1.5">
               <li>
-                <strong>置信度校准三态判定：</strong>每次提交同时记录「很有把握 / 不太确定 / 纯靠蒙的」，并提供「完全不会 / 诚实跳过」。低把握答对记为<strong>疑似蒙对预警</strong>，高把握答错记为<strong>高危认知误区</strong>，零噪声污染图谱。
+                <strong>单题结果：</strong>答对、没把握但答对、猜对、漏选、答错、有把握却答错和跳过分别记录。
               </li>
               <li>
-                <strong>2PL-CAT 贝叶斯更新 + DAG 信念传播：</strong>56 个叶子考点组成跨 7 大领域的有向无环图 (DAG)。高把握攻克 L3+ 高阶节点会向 1–2 跳先修节点传递正置信并降低不确定度；低/中难度失分则会向后继节点传递预警并触发<strong>前置根因下探</strong>。
+                <strong>能力估计：</strong>64 个考点互相关联。做题会影响关联考点的估计值和后续选题，但不能替代直接作答。
               </li>
               <li>
-                <strong>四象限边界划分：</strong>自动区分「扎实掌握区」「疑似蒙对 / 概念模糊区」「明确盲区 / 高危误区」「尚未探测区」，支持点击节点查看上下游并一键深潜。
+                <strong>考点进度：</strong>每档看最近一次作答。有把握答对一档就显示该档通过；四档都通过才算全阶掌握。有未通过的档位会提示复测，历史错选保留。
               </li>
               <li>
                 <strong>可复现同卷对标与迭代闭环：</strong>基于 FNV-1a + Mulberry32 确定性种子生成完全一致的考卷发给同学对比；作答中的吐槽标记与错题可一键导出为 JSON 反馈包（绝不包含 API Key）喂给 AI 持续进化题库。

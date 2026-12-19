@@ -7,7 +7,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在 Gymnasium / MuJoCo 中用 50Hz（每步 $\Delta t = 0.02\text{ s}$）控制机械臂抓取方块时，你将任务建模为 MDP 元组 $(\mathcal{S}, \mathcal{A}, P, R, \gamma)$。当工程师讨论把折扣因子 $\gamma$ 从 $0.90$ 调整到 $0.99$ 时，这一改动对智能体“有效规划视野（effective horizon）”的直观含义是什么？
+    机械臂以 50 Hz 控制。折扣因子从 0.90 调到 0.99，有效规划时长怎样变化？
   options:
     - id: A
       text: |-
@@ -58,10 +58,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    在训练机器狗导航策略时，你同时写下了下面两个关于状态价值函数的 Bellman 方程：
-    $$(1)\quad V^\pi(s) = \sum_{a} \pi(a|s) \left[ r(s,a) + \gamma \mathbb{E}_{s' \sim P(\cdot|s,a)} V^\pi(s') \right]$$
-    $$(2)\quad V^*(s) = \max_{a \in \mathcal{A}} \left[ r(s,a) + \gamma \mathbb{E}_{s' \sim P(\cdot|s,a)} V^*(s') \right]$$
-    关于方程 (1) 与 (2) 在语义与求解难度上的本质差异，哪项表述最准确？
+    Bellman 方程 (1) 按固定策略对动作求期望，(2) 对动作取最大值。它们各求什么？求解有何区别？
   options:
     - id: A
       text: |-
@@ -110,35 +107,35 @@
   difficulty: 3
   type: multi_choice
   stem: |-
-    你在 MuJoCo 中搭建机械臂插销与双足行走环境，发现真机部署时只能拿到单帧有噪 RGB 图像或关节位置（没有真实速度与物体接触力），同时你随手给每步加了“存活奖励 $+0.1$”或“时间惩罚 $-0.05$”。关于 **POMDP 部分可观测性**与**奖励常数平移不变性**，下列哪些说法是正确的？（选出所有正确项）
+    真机只有单帧图像或关节位置，每步还加固定奖励。关于部分可观测性和奖励平移，哪些说法正确？
   options:
     - id: A
       text: |-
-        只要物理引擎转移是确定性的，仅输入单帧关节位置的无记忆 MLP 策略 $\pi(a_t|o_t)$ 就一定能达到与全状态 MDP 相同的最优回报
+        只要动力学确定，单帧关节位置就足以达到全状态最优
       is_correct: false
       misconception: |-
         即使动力学确定，缺失关节速度或存在遮挡也会造成状态混叠（两个物理状态产生相同 $o_t$，如摆杆向上摆 vs 向下摆）。无记忆策略无法区分运动方向，必须借助帧堆叠或 RNN/Transformer。
     - id: B
       text: |-
-        在只输入单帧有噪观测 $o_t$ 的 POMDP 中，马尔可夫性一般不再成立；常用做法是用历史观测-动作帧堆叠或 RNN/Transformer 近似信念状态 $b_t(s) = P(s_t=s|h_t)$
+        单帧可能不满足马尔可夫性，可利用观测和动作历史
       is_correct: true
       rationale: |-
         单帧观测丢失了速度和历史上下文，将状态提升为历史分布（belief state）或隐状态才能恢复马尔可夫充分统计量性质。
     - id: C
       text: |-
-        在任何带摔倒终止条件（episodic）的双足行走任务里，给每步奖励统一加上常数 $-0.05$ 绝不会改变最优策略，只会把 $V^*(s)$ 平移固定常数
+        摔倒会终止任务时，每步扣固定分数也不影响最优策略
       is_correct: false
       misconception: |-
         在可变长度 episodic 任务中，常数的累计贡献 $c\sum_{t=0}^{T-1}\gamma^t$ 依赖轨迹长度 $T$。每步加负常数且摔倒惩罚不够重时，智能体甚至可能学会故意快速摔倒以提前止损。
     - id: D
       text: |-
-        在无终止吸收态的持续性（continuing）无限视野 MDP 中，给每步奖励统一加上常数 $c$ 会让所有策略的 $V^\pi(s)$ 平移 $\frac{c}{1-\gamma}$，最优策略保持不变
+        无限持续折扣任务每步加 c，价值平移 $c/(1-\gamma)$，最优策略不变
       is_correct: true
       rationale: |-
         由于每条轨迹长度都为无穷大，所有策略获得的额外回报完全相同（均为 $\frac{c}{1-\gamma}$），不改变任意两个策略的相对排序。
     - id: E
       text: |-
-        把所有奖励统一乘以负数 $-1$ 会把“最小化惩罚”变成“最大化收益”，且最优动作的排序不会发生任何翻转
+        全部奖励乘以负一，不影响动作按期望回报的排序
       is_correct: false
       misconception: |-
         奖励乘以负数 $-1$ 会把所有 $Q^*(s,a)$ 反号，原本最优的动作会变成最差动作，必须同时把目标从最大化改为最小化才等价。
@@ -166,29 +163,29 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    在搭建机械臂抓取训练管线时，你需要对比 **On-policy 的 PPO**（常见于 Isaac Gym / Isaac Lab 数千个并行环境）和 **Off-policy 的 SAC/DQN**（常见于单环境 MuJoCo 或真机微调）。关于两类算法在 **Replay Buffer 数据复用**与**样本效率**上的差异，下列哪项表述最准确？
+    比较 PPO 和异策略算法，旧轨迹能复用到什么程度？这怎样影响样本效率？
   options:
     - id: A
       text: |-
-        PPO 通过把过去几十万步的旧数据一直保留在 FIFO Replay Buffer 中反复抽取，因此样本效率天然高于 SAC
+        PPO 通过长期回放几十万步旧经验提高样本效率
       is_correct: false
       misconception: |-
         标准 PPO 是 On-policy 算法，每次更新完当前 rollout batch 后就必须丢弃旧轨迹并重新采样，不能长期复用百万级历史 Replay Buffer。
     - id: B
       text: |-
-        SAC 必须严格丢弃非当前策略 $\pi_\theta$ 采集的所有转移样本，因此只能在数千个 GPU 并行仿真环境中才能收敛
+        SAC 只能用当前策略刚刚采集的样本
       is_correct: false
       misconception: |-
         恰恰相反！SAC 是 Off-policy 算法，可以反复从 Replay Buffer 中采样历史策略甚至人类遥操作采集的数据，因此在样本受限的单环境/真机场景优势明显。
     - id: C
       text: |-
-        Off-policy 方法因为重复利用旧数据，所以理论稳定性永远严格优于 On-policy 方法，完全不会出现 Q 值发散问题
+        反复使用旧数据能保证异策略估值不会发散
       is_correct: false
       misconception: |-
         Off-policy 叠加函数近似与 TD 自举正好构成 Deadly Triad，训练稳定性反而比同策略 PPO 更脆弱，通常需要 Target Network 和 Double-Q 等技巧保护。
     - id: D
       text: |-
-        PPO 更新后丢弃旧 rollout，靠并行吞吐弥补样本效率；SAC 用 Replay Buffer 复用旧转移
+        PPO 每轮换新轨迹，SAC 可回放旧转移
       is_correct: true
       rationale: |-
         On-policy PPO 用新鲜数据和策略约束换取稳定与易调参，靠 GPU 并行把墙钟时间打下来；Off-policy SAC 通过 Replay Buffer 多次复用历史转移，在采样昂贵的环境中显著更省样本。
@@ -214,7 +211,7 @@
   difficulty: 3
   type: single_choice
   stem: |-
-    已知标准表格型 Bellman 算子在 $\ell_\infty$ 范数下是严格的 $\gamma$-压缩映射。但在神经网络 Off-policy TD 学习中，当使用行为策略 $\mu$ 的采样分布 $d_\mu$ 最小化 TD 误差 $\mathbb{E}_{d_\mu}[(r + \gamma V_{\bar\theta}(s') - V_\theta(s))^2]$ 时，为什么哪怕没有采样噪声、做精确期望更新，参数 $\theta$ 仍可能失稳发散？
+    表格 Bellman 算子是压缩映射。异策略 TD 用行为分布拟合函数时，即使精确求期望，为什么也可能发散？
   options:
     - id: A
       text: |-
@@ -264,16 +261,7 @@
   difficulty: 4
   type: scenario_diagnosis
   stem: |-
-    你在验证一个连续状态机器人导航 Critic（2 层 MLP 近似 $V_\theta(s)$，无 Target Network，无梯度修正）时，用固定行为策略 $\mu$ 采数据评估目标策略 $\pi$，并跑了 4 组严格对照的消融实验：
-
-    ```text
-    Run 1 (off-policy + TD(0)     + MLP):     ||theta||_2 -> 4.8e6, V_pred explodes, NaN @ 35k
-    Run 2 (off-policy + MC return + MLP):     ||theta||_2 = 12.4,   converges smoothly (high var)
-    Run 3 (on-policy  + TD(0)     + MLP):     ||theta||_2 = 8.9,    converges smoothly
-    Run 4 (off-policy + TD(0)     + tabular): V_table matches V^pi (err < 1e-3)
-    ```
-
-    根据这组日志，哪项根因诊断与工程缓解方向最准确？
+    无目标网络的异策略 TD(0) 用 MLP 时发散。分别换成 MC、同策略、表格后，三组都收敛。故障来自什么组合？
   options:
     - id: A
       text: |-
@@ -324,7 +312,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    用 DQN 训练一个离散动作网格导航或抓爪开关任务时，工程师在标准 Q-learning 之外标配了 **Experience Replay Buffer** 和 **Target Network** 两个组件。它们各自解决的核心训练痛点是什么？
+    DQN 的经验回放和目标网络分别缓解什么问题？
   options:
     - id: A
       text: |-
@@ -370,15 +358,7 @@
   difficulty: 2
   type: scenario_diagnosis
   stem: |-
-    你在 Gymnasium 离散化动作的机器人避障任务中训练 vanilla DQN，监控到以下异常曲线（真实单回合回报理论上限约为 `+15.0`）：
-
-    ```text
-    step= 50k | mean_pred_Q=  8.2 | mc_eval_return=  7.9 | td_loss=0.14
-    step=150k | mean_pred_Q= 21.6 | mc_eval_return= 10.4 | td_loss=0.22
-    step=300k | mean_pred_Q= 48.9 | mc_eval_return=  3.1 | td_loss=0.87
-    ```
-
-    预测平均 Q 值远超环境可能达到的真实回报上限，同时评估得分不升反降。最合理的诊断与改进方案是什么？
+    回报上限为 15。DQN 平均 Q 从 8.2 升到 48.9，实测回报却从 7.9 降到 3.1。怎么改？
   options:
     - id: A
       text: |-
@@ -430,7 +410,7 @@
   difficulty: 3
   type: code_debug
   stem: |-
-    在使用 Gymnasium v0.26+/v1.0 接口训练带 `TimeLimit(max_episode_steps=200)` 的 DQN 导航任务时，你观察到一条反常现象：机械车明明只差几步就能到达终点，但在靠近第 190–200 步时预测的 Q 值却**悬崖式跌向 0**，策略在时间上限附近频繁做出短视动作。请检查下面这段采样与 TD 损失代码，定位最核心的问题。
+    导航环境外部限时 200 步。接近超时时，即使快到终点 Q 值也跌到零。TD 目标哪里算错了？
   code_language: python
   code_snippet: |-
     import torch
@@ -502,7 +482,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在实现 REINFORCE 或 Actor-Critic 训练机械臂时，策略梯度公式常把原始回报 $G_t$ 替换成 $G_t - V(s_t)$，也就是引入状态价值函数 $V(s_t)$ 作为 baseline。为什么减去这样一个只依赖状态 $s_t$ 的基线不会让策略梯度变偏？
+    策略梯度中，从回报里减去只依赖当前状态的基线，为什么不改变梯度的期望？
   options:
     - id: A
       text: |-
@@ -551,15 +531,7 @@
   difficulty: 2
   type: scenario_diagnosis
   stem: |-
-    你在 Isaac Gym 中训练四足机器人平地行走（PPO，固定 $\gamma=0.99$，其余超参完全不变），对比了三种 GAE 参数 $\lambda$ 的训练日志：
-
-    ```text
-    Run A (lambda=0.00): adv_std=0.42 | critic_loss=0.18 | plateau_return=180 (learns fast, low cap)
-    Run B (lambda=0.95): adv_std=1.15 | critic_loss=0.25 | plateau_return=420 (smooth & highest)
-    Run C (lambda=1.00): adv_std=4.80 | critic_loss=0.92 | plateau_return=260 (oscillates badly)
-    ```
-
-    根据这三组曲线，关于 $\lambda$ 如何调控偏差-方差权衡（bias-variance tradeoff），哪项解释最准确？
+    折扣 0.99。GAE 的 λ 取 0、0.95、1 时，优势标准差分别是 0.42、1.15、4.80，回报为 180、420、260。如何解释？
   options:
     - id: A
       text: |-
@@ -609,7 +581,7 @@
   difficulty: 3
   type: code_debug
   stem: |-
-    你在多环境并行 VectorEnv / Isaac Gym 的 PPO 训练器里手写了如下 PyTorch 版 GAE 计算函数。在固定长度 rollout（`T=128, N=2048`）内，机器狗会频繁摔倒并被环境自动 `reset()` 到起始站立状态。训练开始后发现：每当某条环境摔倒后，它摔倒前最后几步的优势估计 $\hat{A}_t$ 数值总是异常偏高且梯度剧烈抖动，策略学不到“避免摔倒”。请定位代码中的根源缺陷。
+    并行环境中机器狗摔倒就自动重置，摔倒前几步的优势却异常高。检查这段 GAE 递推，错在哪里？
   code_language: python
   code_snippet: |-
     import torch
@@ -688,9 +660,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在 PPO 算法中，策略更新采用如下带裁剪（clip）的代理目标函数：
-    $$L^{\text{CLIP}}(\theta) = \hat{\mathbb{E}}_t\!\left[\min\!\Big(r_t(\theta)\hat{A}_t,\; \text{clip}\big(r_t(\theta),\, 1-\epsilon,\, 1+\epsilon\big)\hat{A}_t\Big)\right], \quad r_t(\theta)=\frac{\pi_\theta(a_t|s_t)}{\pi_{\theta_{\text{old}}}(a_t|s_t)}$$
-    从工程直觉上看，PPO 为什么要对概率比率 $r_t(\theta)$ 做裁剪，而不是直接无约束最大化 $r_t(\theta)\hat{A}_t$？
+    PPO 为何要对新旧策略的动作概率比做裁剪，而不直接最大化概率比乘优势？
   options:
     - id: A
       text: |-
@@ -741,35 +711,35 @@
   difficulty: 3
   type: multi_choice
   stem: |-
-    在调优 Isaac Gym / CleanRL 的 PPO 训练曲线时，TensorBoard 上通常重点监控 `clip_frac`（触发裁剪的样本比例）、`approx_kl`（新旧策略近似 KL 散度）以及是否开启 **advantage normalization**。关于这些机制的工程性质，下列哪些说法是正确的？（选出所有正确项）
+    PPO 训练中，关于裁剪比例、近似 KL 和优势归一化，哪些判断成立？
   options:
     - id: A
       text: |-
-        `approx_kl` 用于量化本轮多 epoch 更新后新策略 $\pi_\theta$ 偏离采样策略 $\pi_{\theta_{\text{old}}}$ 的程度；若远超阈值（如 `target_kl=0.015~0.03`），可提前终止本轮更新以防失稳
+        近似 KL 过大时可以提前结束该批更新
       is_correct: true
       rationale: |-
         单看 `clip` 无法在所有 minibatch 上绝对杜绝大步长；监控 `approx_kl` 并配合早停或自适应学习率（如 Isaac Gym 的 adaptive LR）是最可靠的保护网。
     - id: B
       text: |-
-        只要 PPO 配置了 `clip_coef=0.2`，无论学习率设多大、在一个 rollout 上跑多少个 epoch，新旧策略的 KL 散度在数学上都严格不会超过 $0.02$
+        裁剪系数设为 0.2，就保证新旧策略的 KL 不超过 0.02
       is_correct: false
       misconception: |-
         裁剪只在单个样本的代理目标上把梯度置零，但若 `lr` 过大、Adam 动量惯性或同时有很多未被裁剪的样本叠加更新，实际 `approx_kl` 完全可以飙升到 0.5 甚至无穷大！
     - id: C
       text: |-
-        `clip_frac` 长期接近 0 往往提示学习率偏小或更新过于保守（策略几乎没动），而长期远大于 0.3~0.5 通常提示更新步长过大、有效梯度样本大幅减少
+        裁剪比例持续偏高可能意味着更新过大
       is_correct: true
       rationale: |-
         健康 PPO 训练的 `clip_frac` 往往落在 0.05~0.2 附近；过低意味着步子太小欠训练，过高意味着大半样本都撞墙失去有效梯度信号。
     - id: D
       text: |-
-        对优势 $\hat{A}_t$ 做全局或 minibatch 减均值除标准差（advantage normalization），不会改变策略更新时的梯度数值尺度，仅仅为了让 TensorBoard 曲线好看
+        优势归一化只影响日志，不会改变梯度的数值尺度
       is_correct: false
       misconception: |-
         归一化直接把优势尺度稳定到均值为 0、标准差为 1，防止奖励缩放或训练后期回报波动导致策略梯度幅值剧烈跳变，是决定 PPO 收敛稳定的核心工程细节之一。
     - id: E
       text: |-
-        当样本的 `ratio` 超出裁剪区间且梯度被 `min` 选到裁剪分支时，该样本对当前 Actor 权重的一阶梯度为零；但仍需关注它是否提示整体步长过激
+        概率比越界且取到常数裁剪分支时，该样本的代理项梯度为零
       is_correct: true
       rationale: |-
         在平台区 $\text{clip}(r_t, 1-\epsilon, 1+\epsilon)\hat{A}_t$ 是常数，它对 $\theta$ 的局部导数为 0，因此 `clip_frac` 越高，参与推动策略前进的样本比例越低。
@@ -796,16 +766,7 @@
   difficulty: 4
   type: scenario_diagnosis
   stem: |-
-    你在 Isaac Lab 中训练人形机器人行走 PPO（配置 `lr=3e-3, clip_coef=0.2, update_epochs=20, entropy_coef=0.0`），跑完约 1200 个迭代后，训练日志呈现如下陡转走势：
-
-    ```text
-    iter= 400 | ret=310 | approx_kl=0.011 | clip_frac=0.09 | explained_var=0.81 | policy_std=0.62
-    iter= 800 | ret=480 | approx_kl=0.048 | clip_frac=0.29 | explained_var=0.72 | policy_std=0.35
-    iter=1000 | ret=190 | approx_kl=0.215 | clip_frac=0.64 | explained_var=0.21 | policy_std=0.14
-    iter=1200 | ret= 24 | approx_kl=0.680 | clip_frac=0.87 | explained_var=-0.4 | policy_std=0.05
-    ```
-
-    根据日志中各指标的协同演变，最准确的故障诊断与优先修复组合是什么？
+    PPO 学习率 0.003，每批更新 20 轮，裁剪 0.2，无熵奖励。回报 480→24，KL 0.048→0.68，裁剪比例 29%→87%，策略标准差 0.35→0.05。先改什么？
   options:
     - id: A
       text: |-
@@ -859,7 +820,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在 MuJoCo 中控制 7 自由度机械臂输出连续关节力矩（或末端速度指令）$a \in [-1, 1]^7$ 时，为什么不能直接照搬标准 vanilla DQN 的结构，而要改用 **SAC / TD3** 这类连续控制 Actor-Critic 算法？
+    要连续输出 7 轴力矩，为什么通常选 SAC 或 TD3，而不直接用 DQN？
   options:
     - id: A
       text: |-
@@ -910,35 +871,35 @@
   difficulty: 2
   type: multi_choice
   stem: |-
-    在连续控制中，**TD3** 与 **SAC** 都是为了解决 DDPG 脆弱易炸、Q 值严重过估计而诞生的经典改进算法。关于二者的核心稳定化机制，下列哪些说法是正确的？（选出所有正确项）
+    TD3 和 SAC 如何缓解 Q 值高估、提高连续控制训练稳定性？
   options:
     - id: A
       text: |-
-        TD3 与 SAC 的双 Critic（Clipped Double-Q）在计算目标值时取 $\max(Q_1, Q_2)$，目的是放大乐观探索奖励以加快机械臂收敛
+        双 Critic 取较大估值构造目标，以鼓励探索
       is_correct: false
       misconception: |-
         恰好相反！两个网络都取 **$\min(Q_{\phi_1'}, Q_{\phi_2'})$** 来压制高估偏差（pessimistic lower bound）；取 $\max$ 只会让过估计指数级爆炸。
     - id: B
       text: |-
-        TD3 的 Clipped Double-Q 取两个目标 Critic 的较小值 $\min(Q_1', Q_2')$ 构造 TD target，能有效抑制连续控制里的 Q 值过估计
+        TD3 取较小的目标 Q，抑制高估
       is_correct: true
       rationale: |-
         相比单网络更容易出现正偏差累积，取两个独立初始化/更新的 Critic 的最小值给出了更保守可靠的价值目标。
     - id: C
       text: |-
-        TD3 延迟更新 Actor（如 Critic 更新 2 次才更新 1 次 Actor 和目标网络），是为了先让 Critic 拟合更准再给策略提供梯度方向
+        TD3 让 Critic 多更新几次再更新 Actor
       is_correct: true
       rationale: |-
         如果 Critic 方差很大时 Actor 就高频紧跟，策略容易过拟合到虚假尖峰并把 Q 值带崩；延迟策略更新能显著提升训练平稳度。
     - id: D
       text: |-
-        SAC 在目标函数中加入熵正则项 $\alpha \mathcal{H}(\pi(\cdot|s))$，并可把温度系数 $\alpha$ 设为可学习参数自动逼近目标熵（如 $-\dim(\mathcal{A})$）
+        SAC 在目标里加入熵，还可学习温度以接近目标熵
       is_correct: true
       rationale: |-
         最大熵目标既鼓励前期广泛探索多模态可行路径，又通过自动调温（dual gradient descent）免去了针对不同机器人任务手工反复调 $\alpha$ 的痛苦。
     - id: E
       text: |-
-        SAC 是确定性策略算法，探索完全依赖像 TD3 那样往网络输出后人工硬加固定高斯噪声 $\epsilon \sim \mathcal{N}(0, 0.1)$
+        SAC 使用确定性策略，探索只靠事后叠加固定高斯噪声
       is_correct: false
       misconception: |-
         **TD3** 才是确定性策略 + 外加探索噪声（以及 target policy smoothing 噪声）；**SAC** 本身是**随机高斯策略**，由网络直接输出均值 $\mu(s)$ 与标准差 $\sigma(s)$ 并通过最大熵正则内生驱动探索。
@@ -965,7 +926,7 @@
   difficulty: 4
   type: code_debug
   stem: |-
-    你在复现 SAC 控制 MuJoCo 连续关节任务（动作范围 $[-1, 1]^d$）时，写了如下 `SquashedGaussianActor.sample()`。训练开跑几万步后发现：**温度系数 $\alpha$ 疯狂震荡甚至失控飙升，策略很快塌缩到动作边界 $\pm 1$ 附近贴墙抖动，熵估计数值完全不符预期**。请检查代码，找出核心实现缺陷。
+    SAC 动作总贴着 ±1 抖动，熵估计也异常。下面的压缩高斯策略哪里写错了？
   code_language: python
   code_snippet: |-
     import torch
@@ -1041,7 +1002,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    你手里攒了一批人类遥操作（teleop）的机械臂抓取演示数据（固定静态数据集 $\mathcal{D}$），打算不让机器人接触环境或真机，直接把现成的在线 Off-policy **SAC / Q-learning** 跑在这批数据上。结果训练很快崩溃、评估成功率几乎为零。这种崩溃最核心的根源是什么？
+    只用固定的遥操作示范做离线训练，直接套在线 Q 学习为什么容易崩溃？
   options:
     - id: A
       text: |-
@@ -1092,9 +1053,7 @@
   difficulty: 3
   type: single_choice
   stem: |-
-    为了压制离线遥操作数据上的 OOD 虚假高估，**CQL（Conservative Q-Learning）** 在标准 Bellman 误差之外新增了一个正则项（权重为 $\alpha > 0$）：
-    $$\min_Q\; \alpha \left( \mathbb{E}_{s \sim \mathcal{D},\, a \sim \mu_{\text{ood}}} [Q(s, a)] - \mathbb{E}_{(s, a) \sim \mathcal{D}} [Q(s, a)] \right) + \frac{1}{2}\mathbb{E}_{\mathcal{D}}\big[(Q(s,a) - \mathcal{B}^\pi Q(s,a))^2\big]$$
-    关于这个正则项的优化直觉与作用机制，下列哪项表述最准确？
+    CQL 在 TD 损失上加保守正则，怎样影响数据内外动作的 Q 值？
   options:
     - id: A
       text: |-
@@ -1142,37 +1101,29 @@
   difficulty: 4
   type: scenario_diagnosis
   stem: |-
-    你在 D4RL / 机械臂离线操作数据集（混有 30% 成功演示与 70% 次优探索）上先后对比了 CQL 与 IQL，并拿到下面三组诊断日志：
-
-    ```text
-    CQL (alpha=50.0): in_data_Q=-185.0 | ood_Q=-310.0 | eval_return= 12% (robot barely moves)
-    IQL (tau=0.50, beta=0.1): expectile_V tracks mean(Q) | eval_return= 41% (copies suboptimal)
-    IQL (tau=0.70, beta=3.0): expectile_V tracks upper Q | eval_return= 82% (stitches best demos)
-    ```
-
-    根据这些现象，对 **CQL 过度保守**与 **IQL 参数 $(\tau, \beta)$** 的机理诊断，哪项最准确？
+    离线数据三成成功。CQL α=50 时数据内外 Q 均很低，策略几乎不动；IQL 的 (τ,β) 从 (0.5,0.1) 改到 (0.7,3) 后，成功率从 41% 升至 82%。如何解释？
   options:
     - id: A
       text: |-
-        CQL 中 `alpha=50` 仍不够保守，应把 `alpha` 提至 5000；而 IQL 的 `tau=0.50` 代表最激进地拟合数据集最优动作上限
+        CQL 需再加大惩罚；τ=0.5 就是在拟合最优动作上界
       is_correct: false
       misconception: |-
         恰好说反了！`in_data_Q=-185` 已经是严重过度压低 Q 值的信号；而且 expectile $\tau=0.5$ 就是普通的均方回归（均值），$\tau \to 1$ 才逼近上分位最优值。
     - id: B
       text: |-
-        CQL `alpha=50` 压塌 Q 值使策略僵住；IQL 避开 OOD 查询，靠高 $\tau$ 逼近上界、适中 $\beta$ 提动作
+        CQL 可能太保守；增大 τ 和优势权重可偏向较优示范
       is_correct: true
       rationale: |-
         CQL 正则过强会把连数据内动作的 Q 值也拉塌成极大负值；IQL 全程只在数据集内做 expectile 回归不查询 OOD 动作，调高 $\tau$ 学更乐观的好轨迹基线，配合适度 $\beta$ 筛选高质量子动作。
     - id: C
       text: |-
-        IQL `tau=0.70` 能涨到 82% 是因为它在每次更新时往 Bellman 目标里加入了 `max_a Q(s', a)`，重新引入了积极的 OOD 外推
+        IQL 在 τ=0.7 时改用所有动作的最大 Q 做目标，鼓励外推
       is_correct: false
       misconception: |-
         **IQL 最大的亮点正是全程不在 Bellman 目标里查询任何数据集外的动作或 `max_a`！**它只利用数据集内的 $(s,a)$ 用不对称 expectile 回归间接逼近最优价值。
     - id: D
       text: |-
-        IQL 的 `beta=0.1` 等价于完全忽略数据集直接做纯贪心抽取，因此才会把 70% 次优轨迹过滤干净只模仿失败部分
+        β=0.1 使 IQL 执行纯贪心选择，能自动删掉全部次优轨迹
       is_correct: false
       misconception: |-
         IQL 的策略提取是 AWR 风格加权回归 $\exp(\beta(Q - V))\log\pi(a|s)$：$\beta \to 0$ 时权重全部退化为常数 1，变成无差别抄所有数据的纯 BC（包括 70% 次优部分）！
@@ -1200,13 +1151,7 @@
   difficulty: 1
   type: scenario_diagnosis
   stem: |-
-    你在 Gymnasium / MuJoCo 中用 PPO 训练机械臂“抓取方块并抬起 15cm”，为了加快前期探索，你写了每步都发放的稠密奖励：
-    ```python
-    reward = 1.0 - dist(ee_pos, cube_pos)   # 每步奖励末端靠近方块
-    if is_grasped_and_lifted:
-        reward += 5.0                       # 成功抬起额外加分并终止回合
-    ```
-    训练结束后打开渲染视频，发现总回报非常高，但机械臂的真实动作是：**飞速把夹爪悬停在方块正上方 1cm 处一动不动，一直磨到第 200 步超时也不去闭合抓取！** 最准确的诊断与修复是什么？
+    每步得 1 减夹爪到方块的距离，抓起另得 5 分并终止。为什么策略宁愿悬停到第 200 步？怎样修正？
   options:
     - id: A
       text: |-
@@ -1259,7 +1204,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    为了在加速机械臂靠近目标的同时，**严格保证不改变原 MDP 的全局最优策略**（杜绝“原地悬停刷分”这类目标偏移），**PBRS（Potential-Based Reward Shaping）** 应当把辅助塑形奖励 $F(s, a, s')$ 设计成什么形式？
+    想让机械臂更快靠近目标，又不改变最优策略，基于势函数的塑形奖励应该怎么写？
   options:
     - id: A
       text: |-
@@ -1310,7 +1255,7 @@
   difficulty: 3
   type: multi_choice
   stem: |-
-    真机采样非常昂贵，于是你想训练一个 **Model-Based RL（MBRL，如 MBPO / Dreamer 思路）** 的学习型动力学模型 $\hat{P}_\phi(s'|s,a)$ 来在“想象（imagination）”中生成大量合成轨迹加速策略学习。关于 **复合误差（compounding error）** 与**短推演策略**，下列哪些说法是正确的？（选出所有正确项）
+    用学到的动力学模型生成训练数据时，关于误差累积和短时推演，哪些判断成立？
   options:
     - id: A
       text: |-
@@ -1355,3 +1300,227 @@
     - Compounding Error
     - MBPO
     - Dynamics Ensemble
+
+- id: v3_rl_mdp_bellman
+  domain_id: rl
+  primary_node_id: rl_mdp_bellman
+  type: single_choice
+  difficulty: 4
+  stem: 两个状态互相确定性跳转，每次从甲出发得 1 分，从乙出发得 0 分。折扣为 0.5，从甲开始无限步的价值约是多少？
+  options:
+    - id: A
+      text: 2.00 分
+      is_correct: false
+      misconception: 这样算等于每一步都获得一分。
+    - id: B
+      text: 1.50 分
+      is_correct: false
+      misconception: 第二步从乙出发不会立即再拿一分。
+    - id: C
+      text: 1.33 分
+      is_correct: true
+      rationale: 两次得分相隔两步，所以相邻非零项的比值是 0.5 的平方。
+    - id: D
+      text: 1.00 分
+      is_correct: false
+      misconception: 只计算了首次奖励，忽略了再次回到甲的奖励。
+  explanation: 两次得分相隔两步，所以相邻非零项的比值是 0.5 的平方。把 1、0.25、0.0625 等项相加，得到 1/(1−0.25)。
+  tags:
+    - 理论基石
+    - MDP、Bellman 算子与折扣收缩性
+
+- id: v3_rl_offpolicy_triad
+  domain_id: rl
+  primary_node_id: rl_offpolicy_triad
+  type: single_choice
+  difficulty: 1
+  stem: 训练时从旧策略的回放池取数据，更新的却是另一个目标策略。这里的 off-policy 指什么？
+  options:
+    - id: A
+      text: 采样策略与目标策略不同
+      is_correct: true
+      rationale: 区分两件事：谁生成了动作，谁是当前要学习或评估的策略。
+    - id: B
+      text: 采样时没有记录奖励值
+      is_correct: false
+      misconception: 是否记录奖励与两个策略是否相同无关。
+    - id: C
+      text: 更新时没有使用神经网络
+      is_correct: false
+      misconception: 表格和神经网络都可以用异策略数据。
+    - id: D
+      text: 环境只能返回部分观测
+      is_correct: false
+      misconception: 部分可观测描述的是状态信息，而非数据来源。
+  explanation: 区分两件事：谁生成了动作，谁是当前要学习或评估的策略。两者不同时就是异策略学习，回放池是常见来源，但不是定义。
+  tags:
+    - 理论基石
+    - On/Off-policy 差异与致命三要素 (Deadly Triad)
+
+- id: v3_rl_value_dqn
+  domain_id: rl
+  primary_node_id: rl_value_dqn
+  type: single_choice
+  difficulty: 4
+  stem: 下一状态的在线 Q 为 (8,6)，目标 Q 为 (3,7)。即时奖励为 1，折扣 0.9，尚未终止。Double DQN 的 TD 目标是多少？
+  options:
+    - id: A
+      text: 目标值 7.3
+      is_correct: false
+      misconception: 这是直接取目标网络最大值的结果。
+    - id: B
+      text: 目标值 8.2
+      is_correct: false
+      misconception: 选择和估值都使用了在线网络。
+    - id: C
+      text: 目标值 2.7
+      is_correct: false
+      misconception: 这只包含折扣后的价值，漏了即时奖励。
+    - id: D
+      text: 目标值 3.7
+      is_correct: true
+      rationale: 在线网络选第一个动作，目标网络给这个动作估值 3。
+  explanation: 在线网络选第一个动作，目标网络给这个动作估值 3。代入一步备份得到 1+0.9×3，而不是取目标网络中较大的 7。
+  tags:
+    - 价值与策略梯度
+    - 价值学习与 DQN 稳定化技巧
+
+- id: v3_rl_pg_gae
+  domain_id: rl
+  primary_node_id: rl_pg_gae
+  type: single_choice
+  difficulty: 4
+  stem: 某次采样在两步后结束。两步 TD 残差为 2、−1，折扣 0.9，GAE 的 λ 为 0.5，末尾优势置零。首步优势是多少？
+  options:
+    - id: A
+      text: 优势 1.10
+      is_correct: false
+      misconception: 只对未来残差乘了折扣，漏掉了轨迹衰减系数。
+    - id: B
+      text: 优势 1.55
+      is_correct: true
+      rationale: 从末尾往前算，第二步的优势是 −1。
+    - id: C
+      text: 优势 2.45
+      is_correct: false
+      misconception: 第二步残差为负，应降低而非增加首步优势。
+    - id: D
+      text: 优势 1.50
+      is_correct: false
+      misconception: 只用了轨迹衰减系数，没有考虑奖励折扣。
+  explanation: 从末尾往前算，第二步的优势是 −1。递推时未来优势乘上折扣和 λ 的乘积 0.45，所以首步得到 2−0.45。
+  tags:
+    - 价值与策略梯度
+    - Policy Gradient 定理、Baseline 与 GAE
+
+- id: v3_rl_trpo_ppo
+  domain_id: rl
+  primary_node_id: rl_trpo_ppo
+  type: single_choice
+  difficulty: 2
+  stem: PPO 的概率比为 1.4，裁剪范围是 [0.8,1.2]，优势为 −2。取最小值后，该样本的代理目标是多少？
+  options:
+    - id: A
+      text: 目标 −2.4
+      is_correct: false
+      misconception: 只使用了裁剪项，没有与未裁剪项取较小者。
+    - id: B
+      text: 目标 −2.8
+      is_correct: true
+      rationale: 未裁剪项为 1.4×(−2)，裁剪项为 1.2×(−2)。
+    - id: C
+      text: 目标 −1.6
+      is_correct: false
+      misconception: 概率比超过上界，不会被改成区间下界。
+    - id: D
+      text: 目标 +2.8
+      is_correct: false
+      misconception: 优势为负，概率比为正，二者乘积应为负。
+  explanation: 未裁剪项为 1.4×(−2)，裁剪项为 1.2×(−2)。对负优势动作提高概率是不利更新，目标保留更负的那一项，并非一律截断。
+  tags:
+    - 价值与策略梯度
+    - TRPO 与 PPO 裁剪机制深挖
+
+- id: v3_rl_continuous_sac_td3
+  domain_id: rl
+  primary_node_id: rl_continuous_sac_td3
+  type: single_choice
+  difficulty: 3
+  stem: SAC 的两个目标 Q 为 5 和 7，下一动作的对数密度是 −2，温度 0.2。加上熵项后、折扣前的软价值样本是多少？
+  options:
+    - id: A
+      text: 软价值 4.6
+      is_correct: false
+      misconception: 熵项要减去对数密度，负负得正。
+    - id: B
+      text: 软价值 7.4
+      is_correct: false
+      misconception: 双网络的保守估计取较小的值。
+    - id: C
+      text: 软价值 6.4
+      is_correct: false
+      misconception: 先求两个价值的均值不是取最小值。
+    - id: D
+      text: 软价值 5.4
+      is_correct: true
+      rationale: 先选较小的 Q 值 5，再减去温度乘对数密度。
+  explanation: 先选较小的 Q 值 5，再减去温度乘对数密度。这里是 5−0.2×(−2)=5.4，后续才乘折扣、加奖励。
+  tags:
+    - 连续控制与离线
+    - 连续控制 Actor-Critic (TD3 / SAC)
+
+- id: v3_rl_offline_cql_iql
+  domain_id: rl
+  primary_node_id: rl_offline_cql_iql
+  type: single_choice
+  difficulty: 1
+  stem: 手上只有一批已录好的操作轨迹。与在线强化学习相比，纯离线训练最直接的限制是什么？
+  options:
+    - id: A
+      text: 不能向环境试探新动作的结果
+      is_correct: true
+      rationale: 数据收集已经结束。
+    - id: B
+      text: 不能计算数据中的累计回报
+      is_correct: false
+      misconception: 只要轨迹含奖励，就能计算观测到的回报。
+    - id: C
+      text: 不能对同一条样本反复训练
+      is_correct: false
+      misconception: 离线数据可以重复采样，关键是覆盖有限。
+    - id: D
+      text: 不能学习与示范不同的策略
+      is_correct: false
+      misconception: 可以重新组合已有经验，不要求逐步复制。
+  explanation: 数据收集已经结束。模型可以预测没见过的动作会怎样，却无法再与环境交互来验证预测，因此数据没有覆盖的动作尤其需要谨慎估值。
+  tags:
+    - 连续控制与离线
+    - Offline RL 与外推分布偏移 (CQL / IQL / AWAC)
+
+- id: v3_rl_reward_exploration_mbrl
+  domain_id: rl
+  primary_node_id: rl_reward_exploration_mbrl
+  type: single_choice
+  difficulty: 4
+  stem: 一个规划器从模型模拟的上千条动作序列里挑预测回报最高的。候选越多，预测越好，真实回报反而越差。哪个实验最能检验它在利用模型误差？
+  options:
+    - id: A
+      text: 只看训练集上的平均一步预测损失
+      is_correct: false
+      misconception: 规划选中的序列可能不符合训练分布。
+    - id: B
+      text: 把每次规划的候选数增加一倍再看预测分数
+      is_correct: false
+      misconception: 仍用同一个模型评分，无法验证真实收益。
+    - id: C
+      text: 分组比较入选序列与随机序列的预测偏差
+      is_correct: true
+      rationale: 从相同初始条件出发，在独立环境中回放两类动作。
+    - id: D
+      text: 比较不同候选数下每秒生成的轨迹数量
+      is_correct: false
+      misconception: 计算吞吐无法衡量预测和真实结果之间的偏差。
+  explanation: 从相同初始条件出发，在独立环境中回放两类动作。若入选组的预测回报特别乐观，且偏差随候选数增加，就支持规划器偏好模型高估区域的解释。
+  tags:
+    - 奖励与规划
+    - 奖励塑形、探索与 Model-Based RL

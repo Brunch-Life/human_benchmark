@@ -1,3 +1,4 @@
+import { RUNG_LABEL } from '../types/benchmark';
 import type {
   AnswerRecord,
   ConceptNode,
@@ -109,10 +110,52 @@ export function cloneNodeStates(
   return next;
 }
 
-function verdictToRungOutcome(verdict: ScoreResult['verdict']): RungOutcome {
-  if (verdict === 'solid_hit') return 'pass';
-  if (verdict === 'lucky_or_shaky_hit' || verdict === 'partial_hit') return 'shaky';
-  return 'fail';
+function verdictToRungOutcome(
+  verdict: ScoreResult['verdict'], confidence: AnswerRecord['confidence']
+): RungOutcome {
+  switch (verdict) {
+    case 'solid_hit': return 'pass';
+    case 'lucky_or_shaky_hit': return confidence === 'guess' ? 'guess' : 'unsure';
+    case 'partial_hit': return 'partial';
+    case 'confident_misconception': return 'mistake';
+    case 'clean_dont_know': return 'skipped';
+    case 'clean_blind_spot': return 'fail';
+  }
+}
+
+// The latest direct attempt at each level drives progress, not lifetime extrema.
+function refreshRungStats(state: NodeState): void {
+  const entries = Object.entries(state.rungResults ?? {});
+  if (!entries.length) return;
+  const failed = entries.filter(([, r]) => isFailedRung(r));
+  state.minFailedDifficulty = failed.length ? Math.min(...failed.map(([d]) => +d)) : null;
+  state.maxVerifiedDifficulty = Math.max(0, ...entries.filter(([, r]) => r === 'pass').map(([d]) => +d));
+  state.luckyHitFlag = entries.some(([, r]) => r === 'guess' || r === 'unsure' || r === 'shaky');
+}
+
+export function isFailedRung(outcome: RungOutcome): boolean {
+  return outcome === 'mistake' || outcome === 'fail' || outcome === 'skipped';
+}
+
+// Enrich v2 summaries when their complete direct history is available.
+// Cookie-only profiles keep their recorded levels, including legacy 'shaky'.
+export function restoreRungDetails(states: Record<string, NodeState>, history: AnswerRecord[]): void {
+  const byNode = new Map<string, AnswerRecord[]>();
+  for (const h of history) {
+    const list = byNode.get(h.primaryNodeId) ?? [];
+    list.push(h);
+    byNode.set(h.primaryNodeId, list);
+  }
+  for (const state of Object.values(states)) {
+    const records = byNode.get(state.nodeId);
+    if (records && records.length === state.directCount) {
+      state.rungResults = { ...state.rungResults };
+      for (const h of records) {
+        state.rungResults[h.difficulty] = verdictToRungOutcome(h.verdict, h.confidence);
+      }
+    }
+    refreshRungStats(state);
+  }
 }
 
 function applySingleNodeDelta(
@@ -134,13 +177,6 @@ function applySingleNodeDelta(
       if (isPrimary) {
         state.uncertainty = clamp(state.uncertainty * 0.5, 0.16, 1.0);
         state.correctCount += 1;
-        state.maxVerifiedDifficulty = Math.max(
-          state.maxVerifiedDifficulty,
-          question.difficulty
-        );
-        if (question.difficulty >= 2) {
-          state.luckyHitFlag = false;
-        }
       } else {
         state.uncertainty = clamp(state.uncertainty * 0.84, 0.22, 1.0);
       }
@@ -152,7 +188,6 @@ function applySingleNodeDelta(
       if (isPrimary) {
         state.uncertainty = Math.max(state.uncertainty * 0.82, 0.58);
         state.correctCount += 1;
-        state.luckyHitFlag = true;
       } else {
         state.uncertainty = Math.max(state.uncertainty * 0.94, 0.55);
       }
@@ -162,7 +197,6 @@ function applySingleNodeDelta(
       deltaTheta = 0.25 * (0.5 - p);
       if (isPrimary) {
         state.uncertainty = Math.max(state.uncertainty * 0.78, 0.55);
-        state.luckyHitFlag = true;
       }
       break;
     }
@@ -171,10 +205,6 @@ function applySingleNodeDelta(
       if (isPrimary) {
         state.uncertainty = clamp(state.uncertainty * 0.52, 0.18, 1.0);
         state.wrongCount += 1;
-        state.minFailedDifficulty =
-          state.minFailedDifficulty === null
-            ? question.difficulty
-            : Math.min(state.minFailedDifficulty, question.difficulty);
         state.misconceptions.push({
           questionId: question.id,
           nodeId: question.primary_node_id,
@@ -199,10 +229,6 @@ function applySingleNodeDelta(
         } else {
           state.wrongCount += 1;
         }
-        state.minFailedDifficulty =
-          state.minFailedDifficulty === null
-            ? question.difficulty
-            : Math.min(state.minFailedDifficulty, question.difficulty);
         if (score.triggeredMisconceptions.length > 0) {
           state.misconceptions.push({
             questionId: question.id,
@@ -228,8 +254,9 @@ function applySingleNodeDelta(
     state.lastVerdict = score.verdict;
     state.rungResults = {
       ...(state.rungResults ?? {}),
-      [question.difficulty]: verdictToRungOutcome(score.verdict),
+      [question.difficulty]: verdictToRungOutcome(score.verdict, confidence),
     };
+    refreshRungStats(state);
   } else {
     state.propagatedCount += 1;
   }
@@ -295,40 +322,47 @@ export function applyAnswerToNodeStates(
   return next;
 }
 
-export function classifyNodeQuadrant(state: NodeState): NodeQuadrant {
-  if (state.directCount === 0 && state.uncertainty > 0.58) {
-    return 'unexplored';
-  }
-  const hasConfidentMisconception = state.misconceptions.some((m) => m.isConfident);
-  if (
-    ((state.directCount >= 1 &&
-      state.mastery >= 0.68 &&
-      state.uncertainty <= 0.56 &&
-      !state.luckyHitFlag &&
-      !hasConfidentMisconception) ||
-      (state.directCount === 0 &&
-        state.propagatedCount >= 1 &&
-        state.mastery >= 0.7 &&
-        state.uncertainty <= 0.58))
-  ) {
-    return 'mastered';
-  }
-  if (
-    state.mastery <= 0.38 ||
-    (state.minFailedDifficulty !== null &&
-      state.minFailedDifficulty <= 2 &&
-      state.maxVerifiedDifficulty < 3)
-  ) {
-    return 'blind_spot';
-  }
-  return 'shaky';
+export interface NodeProgress {
+  quadrant: NodeQuadrant;
+  label: string;
+  detail: string;
 }
 
-export function getMasteryBadgeKind(
-  state: NodeState
-): 'direct_mastered' | 'inferred_mastered' | null {
-  if (classifyNodeQuadrant(state) !== 'mastered') return null;
-  return state.directCount >= 1 ? 'direct_mastered' : 'inferred_mastered';
+export function hasFullMastery(state: NodeState): boolean {
+  return state.directCount > 0 && [1, 2, 3, 4].every(d => state.rungResults?.[d] === 'pass');
+}
+
+export function describeNodeProgress(state: NodeState): NodeProgress {
+  if (!state.directCount) {
+    return { quadrant: 'unexplored', label: '未测', detail: '尚未直接作答。' };
+  }
+  const levels = Object.entries(state.rungResults ?? {}).sort(([a], [b]) => +a - +b);
+  const passed = levels.filter(([, r]) => r === 'pass').map(([d]) => 'L' + d);
+  const failed = levels.find(([, r]) => isFailedRung(r));
+  const pending = failed ?? levels.find(([, r]) => r !== 'pass');
+  const summary = passed.length ? passed.join('、') + ' 已通过' : '暂无通过记录';
+  if (pending) {
+    const [d, result] = pending;
+    return {
+      quadrant: failed && !passed.length ? 'blind_spot' : 'shaky',
+      label: 'L' + d + ' ' + RUNG_LABEL[result],
+      detail: summary + '，建议复测 L' + d + '。',
+    };
+  }
+  if (!passed.length) {
+    return { quadrant: 'shaky', label: '缺少分档记录', detail: '请重测以更新进度。' };
+  }
+  // Keep the four persisted grouping keys. 'mastered' groups passed levels;
+  // only four different successes earn the full-mastery label.
+  const label = hasFullMastery(state) ? '全阶掌握'
+    : passed.length >= 2 ? passed.length + ' 档通过' : passed[0] + ' 通过';
+  const remaining = [1, 2, 3, 4].filter(d => !state.rungResults?.[d]);
+  const detail = remaining.length ? '还有 ' + remaining.length + ' 档未测。' : '四档均已通过。';
+  return { quadrant: 'mastered', label, detail };
+}
+
+export function classifyNodeQuadrant(state: NodeState): NodeQuadrant {
+  return describeNodeProgress(state).quadrant;
 }
 
 export function computeDomainSummaries(
@@ -537,6 +571,11 @@ export function selectNextAdaptiveQuestion(
     }
   }
 
+  if (mode === 'targeted_deep_dive' && focusNodeIds?.length === 1) {
+    const question = candidates.find(q => q.difficulty === minAvailDiffByNode.get(q.primary_node_id))!;
+    return { question, reasonTag: '按难度练习' };
+  }
+
   const domainCounts: Record<string, number> = {};
   for (const d of bundle.ontology.domains) domainCounts[d.id] = 0;
   for (const qId of answeredQuestionIds) {
@@ -570,13 +609,13 @@ export function selectNextAdaptiveQuestion(
     const minAvailDiff = minAvailDiffByNode.get(q.primary_node_id) ?? q.difficulty;
 
     let score = 0.55 * fisher + 0.72 * uncertainty;
-    let reason = '自适应信息探测';
+    let reason = '自适应选题';
 
     // Strict bottom-up rung ladder for untested nodes
     if (!st || st.directCount === 0 || st.maxVerifiedDifficulty === 0) {
       if (q.difficulty === minAvailDiff) {
         score += 0.5;
-        reason = '入门阶梯首测';
+        reason = '入门题';
       } else {
         score -= 0.65;
       }
@@ -616,7 +655,7 @@ export function selectNextAdaptiveQuestion(
         q.difficulty === minAvailDiff
       ) {
         score += 0.6;
-        reason = '阶梯进阶深挖';
+        reason = '进阶题';
       } else if (st && st.directCount === 0 && q.difficulty === minAvailDiff) {
         score += 0.4;
         reason = '专项入门首测';
@@ -626,12 +665,12 @@ export function selectNextAdaptiveQuestion(
     // Cross-domain prerequisite root-cause probing on failure
     if (failedPrereqSet.has(q.primary_node_id) && q.difficulty === minAvailDiff) {
       score += 0.9;
-      reason = '关联前置追根';
+      reason = '检查先修知识';
     }
 
     if (st && st.luckyHitFlag && q.difficulty <= (st.maxVerifiedDifficulty || 2) + 1) {
       score += 0.55;
-      reason = '模糊区二次核验';
+      reason = '复核答题把握';
     }
 
     if (lastAnswer && lastAnswer.primaryNodeId === q.primary_node_id) {
@@ -642,7 +681,7 @@ export function selectNextAdaptiveQuestion(
         mode === 'targeted_deep_dive'
       ) {
         score += 0.65;
-        reason = '阶梯进阶深挖';
+        reason = '进阶题';
       } else if (
         lastAnswer.verdict === 'solid_hit' &&
         mode === 'adaptive_panorama' &&

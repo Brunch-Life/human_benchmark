@@ -77,7 +77,7 @@ export default function App() {
     const node = store.bundle.nodeMap[nodeId];
     const sess = store.startSession({
       mode: 'targeted_deep_dive',
-      targetCount: 3,
+      targetCount: 'all_unanswered',
       focusNodeIds: [nodeId],
       selectedDomains: node ? [node.domain_id] : undefined,
       feedbackTiming: 'instant',
@@ -265,6 +265,7 @@ export default function App() {
           <ExamRunnerView
             bundle={store.bundle}
             session={store.activeSession}
+            nodeStates={store.profile.nodeStates}
             critiques={store.profile.critiques}
             llmConfig={store.llmConfig}
             onSubmitAnswer={store.submitAnswer}

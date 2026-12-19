@@ -1,5 +1,6 @@
 import {
   DIFFICULTY_LABELS,
+  RUNG_LABEL,
   type AnswerRecord,
   type ConceptNode,
   type NodeState,
@@ -7,7 +8,7 @@ import {
   type QuestionItem,
   type UserProfile,
 } from '../types/benchmark';
-import { classifyNodeQuadrant } from './catEngine';
+import { classifyNodeQuadrant, describeNodeProgress } from './catEngine';
 import { getDirectPrerequisites, type DagIndex } from './dag';
 import type { DisplayedOption } from './optionShuffle';
 
@@ -31,7 +32,7 @@ export function buildQuestionStudyPrompt(
     '我正在系统学习具身智能（博士入门 → 科研进阶），刚才做了一道自测题暴露了盲区，请你用通俗、循序渐进的方式帮我彻底搞懂：',
     '',
     `- **考点**：${node?.title ?? question.primary_node_id}（${DIFFICULTY_LABELS[question.difficulty] ?? `L${question.difficulty}`}）`,
-    `- **我的状态**：${record.isDontKnow ? '诚实跳过 / 完全不会' : record.rawScore === 1 ? (record.confidence === 'sure' ? '高把握答对' : '低把握蒙对 / 不稳') : record.confidence === 'sure' ? '高把握答错（高危误区）' : '低把握答错'}`,
+    `- **我的状态**：${record.isDontKnow ? '诚实跳过 / 完全不会' : record.rawScore === 1 ? (record.confidence === 'sure' ? '高把握答对' : '低把握答对') : record.confidence === 'sure' ? '高把握答错（高危误区）' : '低把握答错'}`,
     '',
     '### 题目内容',
     question.stem.trim(),
@@ -64,8 +65,7 @@ export function buildNodeStudyPrompt(
     .sort((a, b) => a.difficulty - b.difficulty);
   const rungLines = nodeQs.map((q) => {
     const res = state.rungResults?.[q.difficulty];
-    const badge =
-      res === 'pass' ? '已扎实通过 ✓' : res === 'shaky' ? '模糊/疑似蒙对 ~' : res === 'fail' ? '失分/跳过 ✗' : '尚未实测 ·';
+    const badge = res ? RUNG_LABEL[res] : '未测';
     return `  - ${DIFFICULTY_LABELS[q.difficulty] ?? `L${q.difficulty}`}：${badge}`;
   });
 
@@ -78,7 +78,7 @@ export function buildNodeStudyPrompt(
       if (!pState) return `  - ${pNode.title} (\`${pid}\`)`;
       const pQuad = classifyNodeQuadrant(pState);
       const qLabel =
-        pQuad === 'mastered' ? '掌握' : pQuad === 'shaky' ? '模糊' : pQuad === 'blind_spot' ? '盲区' : '未测';
+        pQuad === 'mastered' ? '已通过' : pQuad === 'shaky' ? '待复核' : pQuad === 'blind_spot' ? '待补习' : '未测';
       return `  - ${pNode.title} (\`${pid}\`) — 当前：${qLabel} (${Math.round(pState.mastery * 100)}%)`;
     })
     .filter((x): x is string => Boolean(x));
@@ -94,7 +94,7 @@ export function buildNodeStudyPrompt(
     `- **考点名称**：${node.title} (\`${node.id}\`)`,
     `- **考点范围**：${node.description}`,
     `- **关键词**：${node.key_keywords.join(', ')}`,
-    `- **当前诊断**：${classifyNodeQuadrant(state)} | 估计掌握度 ${Math.round(state.mastery * 100)}% | 直测 ${state.directCount} 次`,
+    `- **当前诊断**：${describeNodeProgress(state).label} | 能力估计 ${Math.round(state.mastery * 100)}% | 直测 ${state.directCount} 次`,
     '',
     '### 难度阶梯实测状态',
     ...(rungLines.length > 0 ? rungLines : ['  - 暂无阶梯题目记录']),
@@ -148,21 +148,21 @@ export function buildPhDStudyRoadmapPrompt(
     .slice(0, 6);
 
   return [
-    '我是具身智能方向的博士生，下面是我通过自测图谱诊断出的当前能力盲区与模糊区（已按先修依赖 DAG 排序，基础前置排在前面）。请你帮我制定一份可执行的分阶段补课路线图：',
+    '我是具身智能方向的博士生，下面是我通过自测图谱诊断出的当前能力盲区与待复核区（已按先修依赖 DAG 排序，基础前置排在前面）。请你帮我制定一份可执行的分阶段补课路线图：',
     '',
     `- **累计作答**：${profile.history.length} 题`,
     '',
-    '### 当前优先攻克的盲区与模糊考点（先修 → 进阶）',
+    '### 当前优先攻克的盲区与待复核考点（先修 → 进阶）',
     ...(weakNodes.length > 0
       ? weakNodes.map(
           (x, i) =>
-            `${i + 1}. [${x.quad === 'blind_spot' ? '盲区' : '模糊'}] **${x.node.title}** (${bundle.domainMap[x.node.domain_id]?.short_name}, mastery=${Math.round(x.state.mastery * 100)}%)${
+            `${i + 1}. [${x.quad === 'blind_spot' ? '盲区' : '待复核'}] **${x.node.title}** (${bundle.domainMap[x.node.domain_id]?.short_name}, mastery=${Math.round(x.state.mastery * 100)}%)${
               x.state.misconceptions.length > 0
-                ? `\n   - 暴露误区：${x.state.misconceptions[x.state.misconceptions.length - 1].misconceptions[0]}`
+                ? `\n   - 历史错选：${x.state.misconceptions[x.state.misconceptions.length - 1].misconceptions[0]}`
                 : ''
             }`
         )
-      : ['- 目前暂无已实测盲区/模糊节点，可以先完成一轮「具身主线自适应探查」。']),
+      : ['- 目前暂无已实测盲区/待复核节点，可以先完成一轮「具身主线自适应探查」。']),
     ...(untestedEmbodied.length > 0
       ? [
           '',

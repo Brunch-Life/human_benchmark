@@ -7,7 +7,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在多模态大模型与 VLA 常用的缩放点积注意力（Scaled Dot-Product Attention）$\text{Attention}(Q,K,V)=\text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V$ 中，计算 Softmax 前为何通常要将点积结果除以 $\sqrt{d_k}$？
+    点积注意力在做 softmax 前，为什么要把查询和键的点积除以 $\sqrt{d_k}$？
   options:
     - id: A
       text: |-
@@ -52,7 +52,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    部署多相机 VLA 或 VLM 推理服务时，Decode 阶段通常受限于 KV Cache 显存容量与 HBM 读写带宽。假设某模型的注意力层共有 $n_h = 32$ 个 Query 头，若对比标准 MHA、采用 $n_{kv} = 8$ 个 KV 头的 GQA 以及 MQA，在相同序列长度和精度下，**GQA 的 KV Cache 占用**满足下列哪项关系？
+    查询头有 32 个，GQA 的 KV 头有 8 个。其他条件相同时，它的 KV 缓存与 MHA、MQA 相比分别多大？
   options:
     - id: A
       text: |-
@@ -102,7 +102,7 @@
   difficulty: 4
   type: code_debug
   stem: |-
-    下面是一段实现 MLA（Multi-head Latent Attention）Decode 单步矩阵吸收的 PyTorch 函数。单元测试将其与显式展开 `k_nope = c_kv @ W_UK.T` 后再拼接 `k_rope` 计算注意力的参考实现对比，发现不触发任何 shape 报错，但前向输出存在系统性数值偏差。请找出导致数学不等价的核心所在。
+    MLA 单步解码吸收矩阵后，形状正确，结果却和先展开 `k_nope` 再拼接 `k_rope` 的版本不同。哪处破坏了等价性？
   code_language: python
   code_snippet: |-
     import math
@@ -129,25 +129,25 @@
   options:
     - id: A
       text: |-
-        第 14 行 `einsum("bhqd,hdc->bhqc", q_nope, W_UK)` 的缩并维度顺序颠倒，需先交换 `W_UK` 的后两维再计算
+        应交换 `W_UK` 的最后两维再缩并
       is_correct: false
       misconception: |-
         参考实现中 $k_{\text{nope},t,h,d} = \sum_c c_{t,c} W^{UK}_{h,d,c}$，因此 $q^\top k = \sum_c (\sum_d q_{h,d} W^{UK}_{h,d,c}) c_{t,c}$。第 14 行按 `d` 缩并输出 `c`，与显式展开再内积完全数学等价，无需转置。
     - id: B
       text: |-
-        第 16 行 `k_rope` 缺少头维度 `H`，导致所有头在 `einsum` 中被误相加，需先用 `repeat_interleave` 复制 `H` 份
+        共享的旋转键缺少头维，必须按头数复制
       is_correct: false
       misconception: |-
         `einsum("bhqr,btr->bhqt", q_rope, k_rope)` 中下标 `h` 出现在第一个输入与输出里，PyTorch 会将共享的 `k_rope` 自动广播给每个头分别做内积，不会跨头相加，结果与显式复制完全一致。
     - id: C
       text: |-
-        第 17 行 `scale` 仅除 `sqrt(d_nope)`，而拼接内积维度实为 `d_nope + d_rope`
+        缩放的维度漏算了 `d_rope`
       is_correct: true
       rationale: |-
         `scores_nope + scores_rope` 等价于拼接向量 `[q_nope; q_rope]` 与 `[k_nope; k_rope]` 的内积，总维度是 `d_nope + d_rope`，少算 `d_rope` 会系统性放大 logits 标准差。
     - id: D
       text: |-
-        第 19–20 行先对 `c_kv` 加权求和再乘 `W_UV` 违反非线性约束，因为 Softmax 权重不能与线性映射 `W_UV` 交换顺序
+        先对隐向量加权再做值投影，破坏了线性等价性
       is_correct: false
       misconception: |-
         $W^{UV}$ 对各历史时刻是相同的线性矩阵，标量加权求和满足分配律：$\sum_t \alpha_t (W^{UV} c_t) = W^{UV}(\sum_t \alpha_t c_t)$。这正是 MLA 在潜空间聚合后再上投影（或吸收进 $W^O$）的合法优化。
@@ -174,7 +174,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在 VLA 接收指令“把红积木放进蓝碗”与“把蓝积木放进红碗”时，两条句子包含完全相同的词集合但顺序不同。若移除 Transformer 中的所有位置编码（且不加因果掩码），网络为何无法区分二者？
+    去掉位置编码和因果掩码后，为什么相同词集的两条不同语序指令，经过自注意力再做均值池化就无法区分？
   options:
     - id: A
       text: |-
@@ -217,7 +217,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    现代开源 LLM、VLM（如 Qwen2.5-VL）以及多帧视频/具身策略广泛采用旋转位置编码 RoPE（Rotary Position Embedding）。关于 RoPE 如何优雅地表示 token 间位置关系的直觉，下列哪项表述最准确？
+    RoPE 分别旋转查询和键，为什么点积能反映两个 token 的相对位置？
   options:
     - id: A
       text: |-
@@ -266,7 +266,7 @@
   difficulty: 3
   type: multi_choice
   stem: |-
-    将预训练上下文为 4K 的 VLM/LLM 扩展至 32K 或更长，以容纳多视角长时序机器人历史观测时，常使用 PI、NTK-aware 与 YaRN 等 RoPE 缩放方法。以下哪些说法是**正确的**？（选出所有正确项）
+    把上下文从 4K 扩展到 32K，关于位置插值、NTK 缩放和 YaRN，哪些说法正确？
   options:
     - id: A
       text: |-
@@ -315,7 +315,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    某团队考虑将稀疏 MoE（Mixture-of-Experts）架构用于具身多模态推理基座，例如总参数量为 47B、但每个 token 仅激活 13B 参数（如 Mixtral 8x7B 风格）。在评估部署成本时，下列关于**总参数量**与**激活参数量**的理解哪项最准确？
+    一个 MoE 模型共 47B 参数，每个 token 只激活 13B。部署时这两个数字各影响什么成本？
   options:
     - id: A
       text: |-
@@ -361,7 +361,7 @@
   difficulty: 3
   type: scenario_diagnosis
   stem: |-
-    在训练一个采用 `top-2` 路由与固定容量因子 `capacity_factor = 1.0` 的稀疏 MoE 模型时，团队观察到训练吞吐量尚可，但验证集 Loss 长时间停留在较高平台期，明显劣于同计算量的稠密基线。Profile 日志显示：若干深层中有 2 个热门专家的负载长期超过均值 3 倍，约 22% 的 token 在路由阶段被直接丢弃并仅走残差连接旁路，而其余半数专家几乎处于空闲状态。最合理的诊断与改进措施是？
+    MoE 用 top-2 路由，容量因子为 1。部分专家大量丢 token，另一半却空闲。应该怎么改？
   options:
     - id: A
       text: |-
@@ -410,7 +410,7 @@
   difficulty: 4
   type: scenario_diagnosis
   stem: |-
-    某团队在 BF16 混合精度下预训练稀疏 MoE 大模型，前 15k 步进展顺利，但随后监控显示：路由器 logits 的最大模长从约 4 飙升至 60 以上，gating softmax 输出迅速饱和成极端 one-hot，多个专家连续数千步分到的 token 数跌至接近 0（死专家），同时梯度范数剧烈震荡并触发 Loss 发散，而普通 MLP 权重范数仍维持在正常范围。最切中要害的排障与修复方案是？
+    BF16 训练 MoE，路由 logits 从 4 涨到 60，门控近乎独热，部分专家长期空闲，普通 MLP 权重正常。先查什么？
   options:
     - id: A
       text: |-
@@ -459,7 +459,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    现代 LLM 与不少将动作离散化为 token 的 VLA 模型（如 RT-2、OpenVLA）都建立在分词（如 BPE）与自回归 Next-Token Prediction 目标之上。下列关于 **BPE 分词**与 **Next-Token Prediction** 的基本说法哪项正确？
+    分词器和下一 token 预测在自回归语言模型里各起什么作用？
   options:
     - id: A
       text: |-
@@ -506,7 +506,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    Chinchilla Scaling Law 指出，在**给定固定预训练计算预算**时，参数量 $N$ 与训练 token 数 $D$ 的最优比例约为 $D \approx 20N$。然而，面向端侧推理或机器人部署的现代小模型（如 Llama-3 8B、Qwen2.5 3B/7B）却普遍被“过训练（Over-training）”到 $D > 1000N$ 甚至更高。这背后的核心工程动机是什么？
+    预训练计算预算固定时有最优的参数和数据配比。为什么有时仍给小模型喂远多于这个比例的数据？
   options:
     - id: A
       text: |-
@@ -554,7 +554,7 @@
   difficulty: 3
   type: code_debug
   stem: |-
-    为了消除 padding 浪费并提升 GPU 利用率，团队在预训练与 SFT 管线中将多条短文档（或不同回合的机器人轨迹）拼接成一条长序列，并用 `doc_ids` 标记每个 token 所属的原始文档编号。然而启用下列 `packed_self_attention` 实现后，评估发现文档开头的预测损失异常波动且与单条独立推理结果不一致。请定位造成该行为的核心根因。
+    把多篇文档拼成一条序列，`doc_ids` 标明来源。文档开头的预测与单独推理不同。注意力哪里出了问题？
   code_language: python
   code_snippet: |-
     import torch
@@ -627,7 +627,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在只有少量真机遥操作示范数据与有限 GPU 显存时，研究者常使用 LoRA（Low-Rank Adaptation）微调 VLA 或 LLM 基座。关于 LoRA 的核心结构与部署直觉，下列哪项说法最准确？
+    显存有限时，LoRA 怎样减少微调参数？部署时额外的矩阵怎么处理？
   options:
     - id: A
       text: |-
@@ -673,7 +673,7 @@
   difficulty: 2
   type: code_debug
   stem: |-
-    团队在微调混合了“短动作指令”与“长推理链（CoT）”的变长多模态 SFT 数据时，发现模型在短回答上过拟合很快、而在长回答结尾的准确率明显偏低。所有样本的 `labels` 已将 prompt 部分置为 `-100`。检查下方梯度累积函数 `sft_accum_step`，请找出导致训练梯度对不同长度 micro-batch 产生**系统性权重偏差**的所在。
+    变长 SFT 已把提示词标签设为 −100，短回答却更容易过拟合。下面的梯度累积为何不能让每个有效 token 等权？
   code_language: python
   code_snippet: |-
     import torch
@@ -703,25 +703,25 @@
   options:
     - id: A
       text: |-
-        第 14–15 行 `logits` 与 `labels` 切片方向相反，应改成 `logits[:, 1:]` 去预测 `labels[:, :-1]`
+        应该用后一个位置的 logits 预测前一个标签
       is_correct: false
       misconception: |-
         因果语言模型中位置 $t$ 的 logits 预测的是位置 $t+1$ 的 token，因此第 14–15 行用 `logits[:, :-1]` 对齐 `labels[:, 1:]` 完全正确。
     - id: B
       text: |-
-        第 19 行 `ignore_index=-100` 会跳过所有有效目标 token，应改设为 `ignore_index=0` 来屏蔽 prompt
+        忽略 −100 会跳过有效回答，应该忽略零
       is_correct: false
       misconception: |-
         `-100` 是 PyTorch `cross_entropy` 的标准忽略索引约定，而 `0` 通常对应词表中的真实 token（如 `<pad>` 或合法符号），误设为 `0` 会错误屏蔽正常 token。
     - id: C
       text: |-
-        默认 `reduction="mean"` 再除 `grad_accum_steps`，令短回复 micro-batch 中的单 token 梯度权重偏高
+        先逐微批取均值再平均，短批中每个 token 权重偏高
       is_correct: true
       rationale: |-
         各 micro-batch 有效 token 数 $n_i$ 不同时，先取批内均值再等权平均不等价于全局 token 均值，应改用 `sum` 后同除以总有效 token 数 $\sum_i n_i$。
     - id: D
       text: |-
-        第 9 行 `optimizer.zero_grad()` 应挪进 `for batch` 循环内部，否则累积的梯度会触发参数重复更新
+        每个微批都要先清空梯度，否则同一参数会被反复更新
       is_correct: false
       misconception: |-
         梯度累积必须在循环**前**清零、循环内多次 `.backward()` 累加、循环**后**执行一次 `optimizer.step()`；把清零挪进循环会丢失前面所有 micro-batch 的梯度。
@@ -748,35 +748,35 @@
   difficulty: 3
   type: multi_choice
   stem: |-
-    在做领域 SFT 或将通用 VLM 用 LoRA 微调为特定机器人的 VLA 策略时，工程实践常涉及 **rsLoRA**、**挂载位置选择**以及**灾难性遗忘（Catastrophic Forgetting）**控制。以下哪些说法是**正确的**？（选出所有正确项）
+    用 LoRA 微调 VLM 时，关于 rsLoRA、适配器挂载位置和防止遗忘，哪些说法合理？
   options:
     - id: A
       text: |-
-        rsLoRA 将缩放系数从标准 LoRA 的 $\alpha/r$ 改为 $\alpha/\sqrt{r}$，能在增大秩 $r$ 时避免梯度退化并稳定训练
+        rsLoRA 用 $\alpha/\sqrt r$ 缩放，缓解高秩训练退化
       is_correct: true
       rationale: |-
         理论分析表明，标准 $\alpha/r$ 缩放会令大秩下更新幅度与特征学习塌缩；改为 $\alpha/\sqrt{r}$ 可在增加秩时保持更健康的梯度范数。
     - id: B
       text: |-
-        只将 LoRA 挂载到 `q_proj, v_proj` 在所有复杂多模态任务上都优于挂载到全部注意力与 FFN 线性层
+        仅适配查询和值，在所有多模态任务上都优于覆盖全部线性层
       is_correct: false
       misconception: |-
         QLoRA 等实证研究显示，在复杂指令或跨模态适配中，仅改 Q/V 往往容量受限、明显劣于 all-linear；将 LoRA 扩展到所有线性层（含 FFN）通常能更好逼近全参微调。
     - id: C
       text: |-
-        相比仅适配 Q/V，在全部线性层（all-linear）挂载 LoRA 通常能显著缩小与全参数微调的性能差距
+        扩大到全部线性层有机会缩小与全参微调的差距
       is_correct: true
       rationale: |-
         FFN 层承载了大量语义与跨模态转换知识，同时适配 Q/K/V/O 与 MLP 线性层能更充分地迁移下游行为与指令理解。
     - id: D
       text: |-
-        为杜绝灾难性遗忘，SFT 阶段应采用比预训练大 10 倍的学习率并训练更多 epoch 直至训练损失归零
+        为防遗忘，应把学习率提高到预训练的十倍，直到训练损失归零
       is_correct: false
       misconception: |-
         过大的学习率与过度训练到损失归零恰恰是加剧参数剧烈漂移、破坏通用视觉/语言表征并诱发灾难性遗忘的典型错误做法。
     - id: E
       text: |-
-        在垂直任务数据中混入少量通用指令回放数据，并控制适度学习率与早停，有助于缓解灾难性遗忘
+        回放少量通用指令、控制学习率和早停有助于减少遗忘
       is_correct: true
       rationale: |-
         数据回放（Replay）直接提供通用分布的梯度锚点，配合保守的学习率与正则/早停，能在学会新技能的同时保住原有常识与泛化能力。
@@ -801,7 +801,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    为了让 VLM/LLM 助手的输出更符合人类偏好（例如规划更安全、不编造不存在的物体），后训练常使用经典 RLHF 或 DPO。下列关于二者核心流程区别的描述哪项最准确？
+    用人类偏好数据调整模型时，经典 RLHF 和 DPO 的训练流程有何不同？
   options:
     - id: A
       text: |-
@@ -849,7 +849,7 @@
   difficulty: 3
   type: scenario_diagnosis
   stem: |-
-    某团队使用 DPO 在 1 万条具身任务规划偏好对上微调一个 SFT 后的 VLM 规划器。他们将温度/正则超参设为 $\beta = 0.01$ 后观察到：训练集偏好 margin 在前 100 步就急剧拉大，但验证集上模型很快开始输出高度重复的模板短句、丢失原有的空间指代与常识推理能力，且相对 SFT 参考模型的 KL 散度暴增。最准确的诊断与调整方向是？
+    DPO 取 β=0.01，训练偏好差距拉大，但输出越来越重复，与参考模型的 KL 激增。应怎样调整？
   options:
     - id: A
       text: |-
@@ -896,7 +896,7 @@
   difficulty: 4
   type: scenario_diagnosis
   stem: |-
-    在一次多步规划助手的 DPO 对齐实验中，训练集偏好准确率（$r_\theta(y_w) > r_\theta(y_l)$）顺利升至 91%，偏好损失稳步下降。但深入检查日志发现两个反常信号：① **正负例**的对数概率 $\log\pi_\theta(y_w|x)$ 和 $\log\pi_\theta(y_l|x)$ **同时大幅下跌**（仅 $y_l$ 跌得更快）；② 生成文本平均长度暴涨为原来的 3 倍且充满冗余废话，下游实际任务成功率反而下降。最贴切的病理诊断与改进方案是？
+    DPO 偏好准确率升到 91%，正负例对数概率却都下跌，负例降得更快。回答长了三倍，任务成功率反降。如何解释和改进？
   options:
     - id: A
       text: |-
@@ -944,7 +944,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    DeepSeekMath 与 DeepSeek-R1 采用的 **GRPO**（Group Relative Policy Optimization）在推理强化学习中广受欢迎。相比标准 PPO，GRPO 为何能彻底省去独立的 Critic（价值）网络？
+    与标准 PPO 相比，GRPO 怎样在不训练独立价值网络的情况下估计优势？
   options:
     - id: A
       text: |-
@@ -991,7 +991,7 @@
   difficulty: 3
   type: single_choice
   stem: |-
-    在数学推理、代码生成以及带仿真器成功判定的具身任务规划中，近年来常采用 **RLVR**（Reinforcement Learning with Verifiable Rewards）取代基于人类偏好拟合的神经奖励模型（RM）。RLVR 的核心优势在于？
+    数学题、代码和仿真任务可直接检查结果。这时用可验证奖励（RLVR）代替学习出的奖励模型，主要好处是什么？
   options:
     - id: A
       text: |-
@@ -1037,35 +1037,35 @@
   difficulty: 4
   type: multi_choice
   stem: |-
-    在实现和调优 GRPO / RLVR（以及如 Dr. GRPO、DAPO 等改进版）的大规模在线推理训练中，关于**难度偏置**、**长度偏置**与**熵坍塌（Entropy Collapse）**的机理与缓解措施，以下哪些说法是**正确的**？（选出所有正确项）
+    GRPO 和 RLVR 训练中，哪些做法能解释或缓解难度偏置、长度偏置和熵坍塌？
   options:
     - id: A
       text: |-
-        对组内奖励除以标准差 $\text{std}(r)$ 能完全消除题目难度差异，使中等题与极易题获得严格相同的权重
+        除以组内标准差，就能让不同难度的问题获得相同权重
       is_correct: false
       misconception: |-
         恰好相反：极易或极难题目（如 8 次中 7 对 1 错或 1 对 7 错）的组内标准差极小，除以 $\text{std}(r)$ 反而会把它们的梯度权重相对中等难度题（4 对 4 错）显著放大。
     - id: B
       text: |-
-        组内除以标准差会放大极易/极难题（方差小）的优势权重并引入难度偏置，去归一化（如 Dr. GRPO）可缓解
+        小方差组的非零优势可能被放大，可试去掉标准差缩放
       is_correct: true
       rationale: |-
         对于二值奖励 $p(1-p)$，当 $p\to 0$ 或 $p\to 1$ 时分母 $\sqrt{p(1-p)}$ 趋小导致梯度被不成比例地放大；移除 std 缩放可使更新更无偏。
     - id: C
       text: |-
-        按序列自身长度 $1/|o_i|$ 取平均会导致正优势偏爱更短回复、负优势偏爱更长错解，诱发错误答案变长偏置
+        按回答自身长度平均，可能鼓励短正确回答和长错误回答
       is_correct: true
       rationale: |-
         短错误回复被分配了更大的负梯度权重，长错误回复受罚更轻，长此以往策略容易把做不出来的题越写越长。
     - id: D
       text: |-
-        在线 RL 后期易出现熵坍塌导致探索枯竭，可通过 Clip-Higher、动态过滤全对/全错组或适度熵正则缓解
+        适度熵正则或放宽上裁剪边界可帮助维持探索
       is_correct: true
       rationale: |-
         当所有采样趋于雷同且策略过于自信时熵骤降；放宽上界裁剪（Clip-Higher）提升低概率好 token 探索机会、过滤无方差组可维持有效更新。
     - id: E
       text: |-
-        当同一 prompt 的 $G$ 条采样奖励全部相同时，应将组内优势设为 $+\infty$ 以强行锁定当前策略输出
+        整组奖励相同时，把优势设为正无穷能锁定当前输出
       is_correct: false
       misconception: |-
         全对或全错组的相对优势恒为 0（无对比信号），强行设为 $+\infty$ 会直接导致数值崩溃（`NaN/Inf`）与策略彻底坍塌；实践通常将其跳过或动态重采样。
@@ -1093,7 +1093,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    开源视觉语言模型（如 LLaVA、PaliGemma、Qwen-VL）以及在此基础上扩展出的 VLA（如 OpenVLA、$\pi_0$）通常采用“ViT + Projector + LLM”经典三段式架构。关于**图像是如何接入大语言模型**的，下列哪项表述最准确？
+    典型的视觉编码器、投影层和语言模型三段式架构中，图像如何接入语言模型？
   options:
     - id: A
       text: |-
@@ -1142,7 +1142,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    在桌面精细操作（如辨认小螺丝、读仪表刻度、读取包装标签）或长宽比悬殊的文档场景中，若把原图直接强行压扁缩放到低分辨率（如 $224\times 224$），VLM 极易发生空间误判与文字漏读。为此 LLaVA-NeXT、Qwen-VL 等引入了 **AnyRes 动态切图（Dynamic Tiling）**策略，其核心工作机理是？
+    原图缩小后看不清仪表刻度和小字。AnyRes 动态切图如何保留这些细节？
   options:
     - id: A
       text: |-
@@ -1191,7 +1191,7 @@
   difficulty: 3
   type: scenario_diagnosis
   stem: |-
-    某团队构建了一个基于 VLM 的家居机器人多步任务 Agent，在单步子命令（如“抓起红杯子”“打开抽屉”）上评测成功率高达 92%，但串联执行 12 步长程任务时端到端成功率暴跌至不足 30%。日志分析发现：所有历史失败工具调用的冗长 JSON 报错堆栈以及十余张早已过期的腕部视角图片被原封不动地堆在上下文窗口里，一旦第 3 步抓取滑脱，Agent 后续会反复复述旧的错误物体 ID 并不断偏离真实环境状态。最有效的诊断与系统改进是？
+    VLM 机器人单步操作准确，长任务却反复引用过时的物体 ID，逐渐偏离真实状态。怎么改？
   options:
     - id: A
       text: |-
@@ -1230,3 +1230,227 @@
     - Compounding Error
     - Context Pollution
     - Replanning
+
+- id: v3_llm_attention_variants
+  domain_id: llm_vlm
+  primary_node_id: llm_attention_variants
+  type: single_choice
+  difficulty: 3
+  stem: 32 个查询头按组共享 8 个 KV 头。只把 KV 头数降到 4，头维度不变。每个 KV 头服务几个查询头，缓存变为原来的多少？
+  options:
+    - id: A
+      text: 4 个，二分之一
+      is_correct: false
+      misconception: 四个是改动前每组的查询头数。
+    - id: B
+      text: 8 个，四分之一
+      is_correct: false
+      misconception: 缓存随键值头数线性变化，不是平方关系。
+    - id: C
+      text: 8 个，二分之一
+      is_correct: true
+      rationale: 用 32 除以 4 得到每组 8 个查询头。
+    - id: D
+      text: 4 个，四分之一
+      is_correct: false
+      misconception: 分组大小和缓存比例都要按新的头数重算。
+  explanation: 用 32 除以 4 得到每组 8 个查询头。缓存只保存键和值，头数减半后两者一起减半，总量也是减半。
+  tags:
+    - 架构与预训练
+    - 注意力架构演进 (MHA / MQA / GQA / MLA)
+
+- id: v3_llm_rope_context
+  domain_id: llm_vlm
+  primary_node_id: llm_rope_context
+  type: single_choice
+  difficulty: 4
+  stem: 标准 RoPE 中，整段查询和键的位置编号同时加 100，内容及掩码不变。忽略浮点误差，注意力分数怎样变化？
+  options:
+    - id: A
+      text: 每对分数都不变
+      is_correct: true
+      rationale: 在每个二维子空间里，给查询和键追加相同角度的旋转，内积保持不变。
+    - id: B
+      text: 所有分数都加同一个偏置
+      is_correct: false
+      misconception: 位置编码使用旋转而不是给分数加常数。
+    - id: C
+      text: 远距离的分数会变小
+      is_correct: false
+      misconception: 两个编号的差值没有改变。
+    - id: D
+      text: 近距离的分数会变大
+      is_correct: false
+      misconception: 共同旋转保持内积，对近距离也一样。
+  explanation: 在每个二维子空间里，给查询和键追加相同角度的旋转，内积保持不变。公式中只剩两者的位置差，共同偏移会消去。
+  tags:
+    - 架构与预训练
+    - 位置编码与长上下文外推 (RoPE / YaRN / NTK)
+
+- id: v3_llm_moe_routing
+  domain_id: llm_vlm
+  primary_node_id: llm_moe_routing
+  type: single_choice
+  difficulty: 2
+  stem: 8 个专家，每个 token 选 2 个不同专家。一个批次有 128 个 token，不丢弃路由。每个专家平均收到几个 token？
+  options:
+    - id: A
+      text: 平均 16 个
+      is_correct: false
+      misconception: 每个输入会分给两个专家，不是一个。
+    - id: B
+      text: 平均 64 个
+      is_correct: false
+      misconception: 分配总数要按所有八个专家求平均。
+    - id: C
+      text: 平均 128 个
+      is_correct: false
+      misconception: 只有每个输入都经过全部专家才会达到这个数。
+    - id: D
+      text: 平均 32 个
+      is_correct: true
+      rationale: 一共发生 128×2=256 次分配，除以 8 得 32。
+  explanation: 一共发生 128×2=256 次分配，除以 8 得 32。这是均值而不是上限；路由不平衡时，某个专家可能收到更多。
+  tags:
+    - 架构与预训练
+    - 稀疏 MoE 路由、负载均衡与训练稳定性
+
+- id: v3_llm_pretrain_scaling
+  domain_id: llm_vlm
+  primary_node_id: llm_pretrain_scaling
+  type: single_choice
+  difficulty: 4
+  stem: 用近似训练成本 C=6ND。预算固定，参数量 N 翻倍，词表与上下文不变。训练 token 数和每个参数对应的 token 数如何变化？
+  options:
+    - id: A
+      text: 分别变为一半、二分之一
+      is_correct: false
+      misconception: 每参数对应的数量还要除以翻倍后的参数量。
+    - id: B
+      text: 分别变为一半、四分之一
+      is_correct: true
+      rationale: 固定乘积 ND 时，N 翻倍就要将 D 减半。
+    - id: C
+      text: 分别保持不变、变为一半
+      is_correct: false
+      misconception: 同时维持原数据量会使所需计算量翻倍。
+    - id: D
+      text: 分别变为两倍、保持不变
+      is_correct: false
+      misconception: 两者同时翻倍要求四倍计算预算。
+  explanation: 固定乘积 ND 时，N 翻倍就要将 D 减半。计算 D/N 时，分子减半、分母翻倍，所以比值变为原来的四分之一。
+  tags:
+    - 架构与预训练
+    - 预训练目标、Tokenizer 与 Scaling Laws
+
+- id: v3_llm_sft_mechanics
+  domain_id: llm_vlm
+  primary_node_id: llm_sft_mechanics
+  type: single_choice
+  difficulty: 4
+  stem: 两个微批分别有 10 和 90 个有效回答 token，平均损失为 3 和 1。若每个有效 token 等权，合并损失是多少？
+  options:
+    - id: A
+      text: 损失 2.0
+      is_correct: false
+      misconception: 直接平均等于给两个微批相同权重。
+    - id: B
+      text: 损失 1.2
+      is_correct: true
+      rationale: 先把均值还原成总损失，得到 10×3 和 90×1。
+    - id: C
+      text: 损失 2.8
+      is_correct: false
+      misconception: 这把长回答和短回答的权重对调了。
+    - id: D
+      text: 损失 1.0
+      is_correct: false
+      misconception: 短回答仍有十个有效位置，不能删掉。
+  explanation: 先把均值还原成总损失，得到 10×3 和 90×1。两者之和除以 100 个有效位置，得到 1.2；填充和忽略位置不进分母。
+  tags:
+    - 后训练与对齐
+    - SFT、Loss Masking 与高效微调 (LoRA / DoRA)
+
+- id: v3_llm_rlhf_ppo_dpo
+  domain_id: llm_vlm
+  primary_node_id: llm_rlhf_ppo_dpo
+  type: single_choice
+  difficulty: 1
+  stem: 要为同一条指令构造一条标准 DPO 训练样本，下面哪组数据可以直接使用？
+  options:
+    - id: A
+      text: 指令、一个回答和生成耗时
+      is_correct: false
+      misconception: 耗时不是两个回答之间的偏好关系。
+    - id: B
+      text: 两条指令和各自的标准答案
+      is_correct: false
+      misconception: 两个答案对应不同问题，无法直接组成偏好对。
+    - id: C
+      text: 指令和一组没有排序的候选回答
+      is_correct: false
+      misconception: 未标明偏好，不能确定优化的方向。
+    - id: D
+      text: 指令、偏好回答、被拒回答
+      is_correct: true
+      rationale: 标准 DPO 比较同一输入下两种回答的相对偏好。
+  explanation: 标准 DPO 比较同一输入下两种回答的相对偏好。除了输入与两条回答，还必须知道哪条更好；推理耗时或候选数量不能代替这个标签。
+  tags:
+    - 后训练与对齐
+    - 偏好对齐机理 (RLHF / PPO / DPO / SimPO)
+
+- id: v3_llm_grpo_rlvr
+  domain_id: llm_vlm
+  primary_node_id: llm_grpo_rlvr
+  type: single_choice
+  difficulty: 1
+  stem: 同一问题采样 4 个回答，奖励全为 1。减去组均值，再除以（标准差 + 小常数），得到的相对优势是多少？
+  options:
+    - id: A
+      text: 四个都是 0
+      is_correct: true
+      rationale: 每个回答减去组内均值后都等于零。
+    - id: B
+      text: 四个都是 1
+      is_correct: false
+      misconception: 原始奖励相同，不代表相对优势为一。
+    - id: C
+      text: 四个都是 0.25
+      is_correct: false
+      misconception: 相对优势并不是奖励占组内总和的比例。
+    - id: D
+      text: 四个都无法计算
+      is_correct: false
+      misconception: 分母有正的小常数，避免了除以零。
+  explanation: 每个回答减去组内均值后都等于零。即使这一组全部答对，也没有哪个回答相对更好，因此这部分优势不给出偏好方向。
+  tags:
+    - 后训练与对齐
+    - 可验证奖励与推理强化学习 (GRPO / RLVR)
+
+- id: v3_llm_vlm_agents
+  domain_id: llm_vlm
+  primary_node_id: llm_vlm_agents
+  type: single_choice
+  difficulty: 4
+  stem: 关上抽屉后，视觉模型再也看不到里面的杯子。要区分“杯子被遮挡”和“杯子被拿走”，任务记忆最该保留什么？
+  options:
+    - id: A
+      text: 最后一帧所有可见物体的类别和置信度
+      is_correct: false
+      misconception: 最后一帧本身无法区分两种不可见原因。
+    - id: B
+      text: 整段指令里出现过的物体名称和词频
+      is_correct: false
+      misconception: 文本出现次数并不能反映物体是否移动。
+    - id: C
+      text: 杯子上次可见的位置及后续操作记录
+      is_correct: true
+      rationale: 保存物体身份、上次可靠观测和之后的操作事件，才能追溯它可能去了哪里。
+    - id: D
+      text: 每一步图像编码器输出向量的平均值
+      is_correct: false
+      misconception: 跨时间平均容易丢掉先后顺序及物体身份。
+  explanation: 保存物体身份、上次可靠观测和之后的操作事件，才能追溯它可能去了哪里。没有新证据时应保留不确定性，需要时再观察确认。
+  tags:
+    - 多模态与智能体
+    - VLM 跨模态融合与多步 Agent 误差控制

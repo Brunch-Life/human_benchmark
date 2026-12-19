@@ -121,18 +121,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 博士生涯 · 具身智能个人诊断工作台
               </span>
               <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 border border-emerald-200/80">
-                零服务器存储 · 分数仅存你自己的浏览器 Cookie
+                默认保存在本机
               </span>
             </div>
 
             <div>
               <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-                精准摸清具身智能与关联基础空缺
+                具身智能自测
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                每个考点均设 <strong>3 阶难度梯子</strong>，自适应引擎<strong>永远从 L1/L2 温和入门</strong>，
-                一旦卡壳立刻停升并追查前置基础。题目选项实时打乱、零剧透代码，
-                支持<strong>一键复制补课 Prompt 找其他 AI 聊透</strong>，再回来重测见证整个博士阶段的成长。
+                {bundle.ontology.nodes.length} 个考点，{bundle.questions.length} 道题。先测基础，再按需要练习。
+                每档以最近一次作答为准，答错后可以重测。
               </p>
             </div>
 
@@ -286,7 +285,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <h2 className="mt-3 text-lg font-bold text-slate-900">具身主线自适应探查</h2>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600 flex-1">
-            所有未测节点一律从 L1/L2 起测；具身主线占 ~38%，遇到盲区自动跨领域追查 RL / 数学 / ML / 生成模型 / Infra 前置根因。
+            新考点从 L1 开始。默认约 38% 为具身题，也可以选七科均衡。
           </p>
 
           <div className="mt-3 space-y-2.5">
@@ -370,7 +369,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <h2 className="mt-3 text-lg font-bold text-slate-900">分模块细测 / 盲区清扫</h2>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            勾选特定领域与象限，按 3 阶难度逐层深挖或一次性扫完该模块所有未测题目。
+            选择领域和进度，按难度练习或做完剩余题目。
           </p>
 
           <div className="mt-3 space-y-2.5 flex-1">
@@ -542,7 +541,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Quick domain overview cards */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900">七大领域覆盖与当前掌握度</h3>
+          <h3 className="text-sm font-bold text-slate-900">各领域的进度和能力估计</h3>
           <span className="text-xs text-slate-500">点击任意领域可直接发起该领域地毯式细测</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
@@ -582,7 +581,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 />
               </div>
               <div className="mt-1.5 text-[10px] text-slate-500">
-                已测 {d.answeredCount} 题 · 盲 {d.blindSpotCount} / 模 {d.shakyCount}
+                已测 {d.answeredCount} 题 · 待补习 {d.blindSpotCount} / 待复核 {d.shakyCount}
               </div>
             </button>
           ))}

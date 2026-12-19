@@ -17,6 +17,7 @@ import {
   createInitialNodeStates,
   isAnswerCalibrated,
   rebuildNodeStatesFromHistory,
+  restoreRungDetails,
   selectFixedSeedExam,
   selectNextAdaptiveQuestion,
 } from '../engine/catEngine';
@@ -133,6 +134,7 @@ function loadGuestProfile(bundle: QuestionBankBundle): UserProfile {
         }
       }
     }
+    restoreRungDetails(mergedStates, sameUser ? localProfile.history ?? [] : []);
     const fresh = createFreshProfile(bundle, cookieProfile.displayName || '访客');
     return {
       ...fresh,
@@ -794,6 +796,8 @@ export function useBenchmarkStore() {
           opts.selectedQuadrants.includes(quad);
         return domainOk && quadOk;
       });
+
+      if (opts.targetCount === 'all_unanswered' && !scopedUnanswered.length) return null;
 
       const resolvedCount =
         opts.targetCount === 'all_unanswered'

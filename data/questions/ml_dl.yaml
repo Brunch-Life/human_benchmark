@@ -7,7 +7,7 @@
   difficulty: 1
   type: scenario_diagnosis
   stem: |-
-    一名同学收集了 50 条机械臂遥操作抓杯子轨迹（每条 300 帧，采样率 30 Hz，共 15,000 个 `(图像, 关节状态, 动作)` 样本）。他把全部 15,000 帧打散后按 8:2 随机划分训练集和验证集，训练视觉运动策略后发现验证集 MSE 降到 `0.0004`，看似几乎完美拟合；但部署到同一张桌子上做闭环抓取时，机械臂刚偏离示教路线一点就频繁抓空或撞桌。最根本的实验设计问题是什么？
+    50 条抓杯示范按帧打散，八二分训练和验证。验证 MSE 只有 0.0004，真机稍偏离轨迹就抓空。划分有什么问题？
   options:
     - id: A
       text: |-
@@ -56,7 +56,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    在 PyTorch 中训练具身策略网络时，通常同时使用 `nn.Dropout(p)`（Inverted Dropout 实现）和 `AdamW` 的 `weight_decay`。以下关于两者在训练与评估阶段的行为机制，哪项表述准确？
+    PyTorch 的反向缩放 Dropout 和 AdamW 权重衰减，在训练和评估时分别怎样起作用？
   options:
     - id: A
       text: |-
@@ -105,12 +105,7 @@
   difficulty: 4
   type: scenario_diagnosis
   stem: |-
-    在含 15% 随机标注噪声的离线动作分类基准上，研究人员固定训练集大小 $N$，关闭早停与强权重衰减，把策略网络的宽度参数 $w$ 从 2 逐步扩到 64 并全部训练到收敛，得到如下误差变化：
-    - $w=2 \to 10$：训练误差从 34% 降至 11%，测试误差从 41% 降至 27%；
-    - $w=12 \to 20$：训练误差刚触及 0%，测试误差却飙升到 48%；
-    - $w=24 \to 64$：训练误差保持 0%，测试误差重新回落到 21%。
-
-    对于这一 **Double Descent（双下降）与 Benign Overfitting（良性过拟合）** 现象，哪项解释最为严谨？
+    标签含 15% 噪声。加宽网络时，测试误差先降至 27%，训练误差刚归零时升到 48%，继续加宽又降至 21%。怎样理解？
   options:
     - id: A
       text: |-
@@ -160,7 +155,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在训练机械臂连续动作回归策略时，遥操作数据中混入了约 3% 由追踪丢帧或人为手抖造成的极端异常动作标签（Outliers）。与 MSE（L2 Loss）相比，改用 **Smooth L1 / Huber Loss** 的核心优势是什么？
+    遥操作动作里约 3% 是极端异常值。与 MSE 相比，Huber 损失的主要好处是什么？
   options:
     - id: A
       text: |-
@@ -210,9 +205,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    在训练用于机器人视觉-语言对齐的 CLIP 风格对称 InfoNCE 损失时，余弦相似度已做 $\ell_2$ 归一化，相似度除以可学习或固定温度系数 $\tau$：
-    $$\mathcal{L}_{i \to t} = -\frac{1}{B}\sum_{i=1}^{B} \log \frac{\exp(\cos(u_i, v_i)/\tau)}{\sum_{j=1}^{B} \exp(\cos(u_i, v_j)/\tau)}$$
-    关于温度系数 $\tau$ 对 Softmax 概率分布与梯度的影响，哪项判断正确？
+    CLIP 的 InfoNCE 用归一化特征的余弦相似度除以温度 $\tau$。温度如何影响概率和梯度？
   options:
     - id: A
       text: |-
@@ -262,7 +255,7 @@
   difficulty: 3
   type: multi_choice
   stem: |-
-    在多视角具身视觉预训练中使用对比学习（如 SimCLR/MoCo/CLIP）时，常会遇到**表征坍塌（Representation Collapse）**与**难负样本噪声（False Negative / Hard Negative Noise）**问题。以下关于其机理与应对策略的说法，哪些是正确的？（多选）
+    多视角对比学习中，哪些做法有助于识别或缓解表征坍塌和假负例？
   options:
     - id: A
       text: |-
@@ -312,7 +305,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在多相机具身策略网络和 Transformer 中，由于单卡显存往往只能塞下很小的 Batch Size（例如 4~16），工程实现几乎都默认用 **LayerNorm** 替代 **BatchNorm**。以下哪项最准确地解释了这一偏好？
+    单卡批次只有 4–16 时，为什么常用 LayerNorm 而不是 BatchNorm？
   options:
     - id: A
       text: |-
@@ -361,7 +354,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    现代开源大模型与 VLA 骨干（如 LLaMA、Gemma、π0 底座）普遍用 **RMSNorm** 取代标准 **LayerNorm**。对比两者的公式与实际收益，哪项描述最准确？
+    对比 LayerNorm，RMSNorm 省了哪一步？这对计算和输出有什么影响？
   options:
     - id: A
       text: |-
@@ -409,7 +402,7 @@
   difficulty: 3
   type: multi_choice
   stem: |-
-    在构建深层 Transformer 策略网络或语言骨干时，归一化层放在残差分支内部（**Pre-LN**：$x + F(\text{LN}(x))$）还是放在残差相加之后（**Post-LN**：$\text{LN}(x + F(x))$）会显著影响梯度流与训练动力学。以下哪些说法正确？（多选）
+    残差块把归一化放在分支输入端或相加之后，分别是 Pre-LN 和 Post-LN。哪些说法正确？
   options:
     - id: A
       text: |-
@@ -464,7 +457,7 @@
   difficulty: 1
   type: scenario_diagnosis
   stem: |-
-    一名初学者复现视觉抓取策略（输入为固定第三人称 RGB 相机图像，输出为桌面坐标系下的末端绝对目标位姿 `[x, y, z, yaw]`）。他沿用了 ImageNet 分类的标准数据增强管道，包含 `RandomResizedCrop(scale=(0.5, 1.0))` 和 `RandomHorizontalFlip(p=0.5)`，但没有对标签做任何变换。训练后发现模型离线损失很难下降、真机抓取方向与落点完全混乱。最直接的原因是什么？
+    固定相机预测桌面绝对位姿。随机裁剪和水平翻转图像，位姿标签不变，抓取落点为何变乱？
   options:
     - id: A
       text: |-
@@ -516,7 +509,7 @@
   difficulty: 3
   type: single_choice
   stem: |-
-    在从零（from scratch）仅用 100 条具身示教轨迹训练视觉策略编码器时，以及在千万级多模态数据上预训练视觉骨干时，**CNN（局部卷积）** 与 **ViT（全局自注意力）** 的表现往往呈现反转。以下哪项分析最准确？
+    用 100 条示范从头训练和用千万级数据预训练时，CNN 与 ViT 的相对表现为什么可能反转？
   options:
     - id: A
       text: |-
@@ -565,7 +558,7 @@
   difficulty: 4
   type: single_choice
   stem: |-
-    考虑一个长视野具身记忆任务：机器人在第 1 步看到“红色杯子放在 3 号抽屉”，随后经历 2,000 步无关搬运，第 2,001 步被要求“取出刚才红杯子所在的抽屉编号”。对比标准 **Transformer（全量 KV Cache）** 与固定状态维度的 **线性 RNN / 状态空间模型（SSM，如 Mamba）**，以下哪项理论与实证判断最准确？
+    隔 2000 步再问红杯在哪个抽屉。带完整 KV 缓存的 Transformer 和固定状态大小的 RNN 或 SSM 各有何限制？
   options:
     - id: A
       text: |-
@@ -615,7 +608,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    一名同学训练 7 自由度机械臂行为克隆策略时，数据集中的关节目标角度范围为 `[-3.14, +3.14]` rad，但他习惯性地在网络最后一层输出头上加了 `torch.tanh` 激活函数（输出范围 `(-1, 1)`），且没有做任何动作归一化或尺度反缩放。训练开始后很快发现，每当目标角度超过 1 rad 时，损失就卡住不动且梯度极小。原因是什么？
+    关节目标在 ±3.14 rad 内，输出直接接 tanh，不做缩放。目标超过 1 rad 时损失不再下降，为什么？
   options:
     - id: A
       text: |-
@@ -666,7 +659,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    现代视觉骨干与策略网络普遍使用 **Kaiming 初始化** 配合 ReLU，而在 Transformer FFN 中常改用平滑非单调激活函数 **GELU / SiLU**。以下关于初始化方差保持与平滑激活函数的表述，哪项正确？
+    ReLU 搭配 Kaiming 初始化是为了什么？GELU 和 SiLU 与它有什么区别？
   options:
     - id: A
       text: |-
@@ -717,7 +710,7 @@
   difficulty: 3
   type: single_choice
   stem: |-
-    标准 Transformer FFN 采用两层矩阵（`up` 与 `down`），隐藏维度通常设为 $4d$，总参数量约为 $8d^2$。在改用 **SwiGLU** 门控 FFN（包含 `gate`、`up`、`down` 三个线性矩阵）时，LLaMA 等模型通常会把隐藏维度从 $4d$ 下调到约 $\frac{8}{3}d$（再向上取整到如 256 的倍数）。这一设定的核心依据是什么？
+    普通 FFN 有两层，隐藏维度为 4d。换成三矩阵的 SwiGLU，为什么常把隐藏维度改成约 8d/3？
   options:
     - id: A
       text: |-
@@ -770,7 +763,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    使用 `AdamW` 训练视觉策略 Transformer 时，业界标配的学习率调度是**线性 Warmup + 余弦退火（Cosine Decay）**。以下关于 Warmup 阶段和 Cosine Decay 阶段各自作用的理解，哪项最准确？
+    用 AdamW 训练 Transformer 时，线性预热和余弦退火分别解决什么问题？
   options:
     - id: A
       text: |-
@@ -820,7 +813,7 @@
   difficulty: 2
   type: code_debug
   stem: |-
-    某同学单卡显存不够，想通过每 4 个 micro-batch 做一次梯度累积（Gradient Accumulation）来等效放大 4 倍 Batch Size，并按总优化器更新步数初始化了 `T_max=1000` 的余弦调度器。但训练中发现梯度频繁触发裁剪、且只跑了 250 次参数更新后学习率就提前跌到了最低点。检查下方代码，最准确的定位是哪项？
+    每 4 个微批更新一次，余弦调度设为 1000 步。仅更新 250 次学习率就触底，梯度也常被裁剪。哪里错了？
   code_language: python
   code_snippet: |-
     optimizer = torch.optim.AdamW(policy.parameters(), lr=3e-4, weight_decay=1e-2)
@@ -842,25 +835,25 @@
   options:
     - id: A
       text: |-
-        `optimizer.zero_grad(set_to_none=True)` 会把模型权重也一并清空为 `None`，因此每次执行参数更新前都应改为 `zero_grad(set_to_none=False)`
+        `zero_grad(set_to_none=True)` 会把权重而非梯度清空
       is_correct: false
       misconception: |-
         `set_to_none=True` 只把 `.grad` 设为 `None`（省一次清零写入），绝不会影响参数 `.data`；PyTorch 官方甚至推荐它作为更快的默认清零方式。
     - id: B
       text: |-
-        `loss` 反向前未除以 `accum_steps` 导致累积梯度被放大 4 倍；且 `scheduler.step()` 写在累积条件块外，使调度器步进速度是优化器的 4 倍
+        没有按累积次数缩放损失，且调度器每个微批都前进
       is_correct: true
       rationale: |-
         应写 `(loss / accum_steps).backward()` 以对齐大 Batch 平均损失梯度，并把 `scheduler.step()` 移入 `if (step + 1) % accum_steps == 0:` 内。
     - id: C
       text: |-
-        `clip_grad_norm_` 必须移出 `if` 块并在每个 micro-batch 之后执行一次，否则 `AdamW` 无法在累积 4 个批次时正确累加反向传播梯度
+        裁剪必须移到条件块外，每个微批后都执行一次
       is_correct: false
       misconception: |-
         梯度裁剪必须在完整累积结束后、调用 `optimizer.step()` 之前执行一次，若在每个 micro-batch 中途提前裁剪会扭曲各批次间的相对梯度权重。
     - id: D
       text: |-
-        `CosineAnnealingLR` 不支持与梯度累积配合使用，因为 `smooth_l1_loss` 在未指定 `reduction='sum'` 时会在跨步累积过程中自动把梯度重置为零
+        Smooth L1 取均值会重置累计梯度，余弦调度因此不能配合累积
       is_correct: false
       misconception: |-
         只要未调用 `zero_grad()`，PyTorch 会把每次 `.backward()` 的梯度持续累加进 `.grad`；默认 `reduction='mean'` 只是缺少除以 `accum_steps`。
@@ -886,35 +879,35 @@
   difficulty: 3
   type: multi_choice
   stem: |-
-    在大规模扩展具身 VLA 或基础模型训练时，团队常会调整全局 Batch Size 并采用 **WSD（Warmup-Stable-Decay）** 调度替代传统单次 Cosine Decay。以下关于 Batch Size—学习率缩放规则与 WSD 优势的表述，哪些正确？（多选）
+    增大全局批次时，如何调整学习率？预热、恒定、衰减三段式调度（WSD）有什么好处？
   options:
     - id: A
       text: |-
-        当全局 Batch Size 扩大到无限大且保持所有参数不变时，只要严格按线性缩放规则同比例放大 $\eta$，任何优化器都永远不会出现训练发散或泛化下降
+        无论优化器和批次大小，线性放大学习率都能保证稳定
       is_correct: false
       misconception: |-
         线性缩放仅在噪声主导且不超过 Critical Batch Size（临界批大小）与稳定性边界的区间内近似成立；过大 LR 会突破曲率稳定阈值导致发散，且边际吞吐收益剧减。
     - id: B
       text: |-
-        对 SGD 类优化器常参考线性缩放（$\eta \propto B$），而对 Adam/AdamW 这类按梯度二阶矩归一化步长的自适应优化器，经验上更常采用平方根缩放（$\eta \propto \sqrt{B}$）
+        SGD 可试线性缩放，AdamW 可试平方根缩放
       is_correct: true
       rationale: |-
         在梯度方差主导假设下，批大小扩大 $k$ 倍使梯度信噪比提高 $\sqrt{k}$ 倍；自适应归一化消除了尺度，通常令 $\sqrt{k}$ 缩放比线性缩放更稳妥。
     - id: C
       text: |-
-        WSD 调度将训练分为预热、恒定高学习率（Stable）与末段快速退火（Decay）三段，支持在 Stable 阶段任意节点保存检查点并分叉出不同时长或数据配比的退火实验
+        WSD 可从恒定阶段的同一检查点分叉做退火对照
       is_correct: true
       rationale: |-
         传统 Cosine 必须事先锁死总步数 $T_{\max}$，而 WSD 只需维护一个主干 Stable 分支即可低成本开展 Scaling Law 评估或继续预训练。
     - id: D
       text: |-
-        若在继续训练阶段直接从已完全退火至接近零学习率的 Cosine 终点恢复训练，通常不如从 WSD 的 Stable 检查点出发并重新接入退火阶段来得灵活高效
+        从恒定段续训，通常比从学习率接近零的余弦末端续训灵活
       is_correct: true
       rationale: |-
         WSD 主分支保持高可塑性与清晰训练预算边界，方便后续无缝追加高质量数据做 Mid-training / Decay，减少重新热身造成的震荡。
     - id: E
       text: |-
-        WSD 之所以能够实现恒定阶段复用检查点，是因为它在 Stable 阶段自动冻结了全部自注意力权重，仅对词表 Embedding 层执行梯度更新
+        WSD 能复用检查点，是因为恒定阶段只训练词嵌入
       is_correct: false
       misconception: |-
         Stable 阶段全模型正常训练，并没有冻结任何注意力权重；其核心只是保持学习率处于平台期而非过早退火到零。
@@ -945,7 +938,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    在支持 Ampere 及以上架构的 GPU 上使用混合精度训练时，PyTorch 官方通常建议：使用 **FP16** 时必须配合 `GradScaler`，而使用 **BF16** 时一般无需 `GradScaler`。这一区别的根本数学原因是什么？
+    混合精度训练中，FP16 常用梯度缩放，而 BF16 一般不用。数值上的原因是什么？
   options:
     - id: A
       text: |-
@@ -998,7 +991,7 @@
   difficulty: 3
   type: code_debug
   stem: |-
-    一名同学为了省显存加速扩散动作头训练，在代码里直接调用 `model.half()` 并把输入全部转成 FP16。跑了几十步后发现损失先小幅抖动，随后几乎纹丝不动停滞不前，但全程没有显式报 CUDA OOM 或语法异常。排查这段代码，最根本的原因是什么？
+    直接用 `model.half()` 并把输入转成 FP16，训练几十步后损失停滞。先检查哪处？
   code_language: python
   code_snippet: |-
     policy = DiffusionActionHead(dim=512).cuda().half()
@@ -1062,29 +1055,29 @@
   difficulty: 4
   type: scenario_diagnosis
   stem: |-
-    某团队把多任务策略网络（含注意力头、归一化层与二元夹爪开合 BCE 分支）切换到 `torch.amp.autocast('cuda', dtype=torch.float16)` 提速。为了追求极致速度，他们手动给自定义夹爪损失加上了先 `torch.sigmoid` 再送入 `F.binary_cross_entropy` 的实现，并在外层强行加了 `autocast(enabled=False)` 关闭自动类型提升，随后夹爪损失在第 12 步直接变成 `NaN`；而同样结构里的 `nn.Linear` 和 `nn.LayerNorm` 在默认 `autocast` 下却一直正常。哪项诊断最准确？
+    FP16 下关闭自动类型提升，手写 sigmoid 再算 BCE，夹爪损失出现 NaN，其他层正常。该怎么改？
   options:
     - id: A
       text: |-
-        `torch.amp.autocast` 默认会把 `nn.Linear` 强行提升到 FP64、把 `nn.LayerNorm` 降级为 INT8，因此两类算子不会受到任何 FP16 溢出或下溢影响
+        自动混合精度默认在线性层用 FP64，归一化层用 INT8
       is_correct: false
       misconception: |-
         `autocast` 的白名单策略恰恰相反：计算密集的矩阵乘/卷积降到 FP16/BF16，而归约与数值敏感算子（如 LayerNorm、Softmax、损失）会自动提升回 FP32。
     - id: B
       text: |-
-        夹爪损失变 `NaN` 说明 `torch.sigmoid` 本身在 IEEE 754 下绝不能接受负输入值，必须先对所有夹爪 logits 取 `torch.abs` 再计算二元交叉熵
+        sigmoid 不能接受负输入，应先把所有 logits 取绝对值
       is_correct: false
       misconception: |-
         Sigmoid 在任意实数域都有定义，取绝对值会彻底破坏开/合二分类的符号语义；出问题是由于 FP16 下 `sigmoid` 饱和为 0 或 1 后取 $\log(0)$ 炸出 NaN。
     - id: C
       text: |-
-        默认 `autocast` 将 `Linear` 降精度、`LayerNorm` 回退 FP32；禁用保护后 FP16 `sigmoid` 饱和为 0/1 引发 $\log(0)$ NaN
+        半精度概率可能饱和，改用 FP32 的带 logits 二元交叉熵
       is_correct: true
       rationale: |-
         `F.binary_cross_entropy` 不带 LogSumExp 稳定化，一旦前端 `sigmoid` 在低精度下溢出/舍入为精确的 0 或 1 就会引发 $-\infty$/NaN；应改用 `BCEWithLogitsLoss` 并保持 FP32。
     - id: D
       text: |-
-        `GradScaler` 会自动把 `F.binary_cross_entropy` 内部所有 `log` 运算替换为多项式近似，出现 `NaN` 唯一原因是模型学习率没有按 Batch Size 开根号放大
+        梯度缩放能自动改写对数运算，NaN 说明学习率没随批量调整
       is_correct: false
       misconception: |-
         `GradScaler` 只负责缩放标量损失与逆缩放梯度，不会替换算子内部的 `log`；改用带 LogSumExp 数值保护的 `binary_cross_entropy_with_logits` 才是根治方案。
@@ -1110,7 +1103,7 @@
   difficulty: 2
   type: scenario_diagnosis
   stem: |-
-    某同学用单一 MSE 损失同时回归 7 维机器人动作向量：前 3 维为末端位置增量 `delta_xyz`（量级约 `0.005 m`），接下来 3 维为姿态角增量 `delta_rpy`（量级约 `0.02 rad`），第 7 维为夹爪指令 `gripper`（取值 `0` 或 `100` 的电机编码值）。训练 100 个 Epoch 后，总 Loss 下降得很漂亮，但真机上机械臂几乎原地不动、只有夹爪在疯狂开合。最合理的诊断是什么？
+    把位置增量（约 0.005 m）、姿态增量（约 0.02 rad）和夹爪指令（0 或 100）一起算 MSE。损失降了，只有夹爪在动。为什么？
   options:
     - id: A
       text: |-
@@ -1164,7 +1157,7 @@
   difficulty: 3
   type: code_debug
   stem: |-
-    某策略网络内部包含 `BatchNorm2d` 与 `Dropout(0.2)`。同学发现第 1 个 Epoch 训练与验证都正常，但从第 2 个 Epoch 开始训练损失曲线突然变得异常平滑且与验证行为高度相似、正则化效果似乎消失，同时模型在后续分布漂移数据上的 BatchNorm 滑动均值方差几乎不再随新特征更新。下方循环存在什么问题？
+    首次验证后，Dropout 像是失效了，BatchNorm 统计量也不再更新。训练循环漏了什么？
   code_language: python
   code_snippet: |-
     policy.train()
@@ -1233,9 +1226,7 @@
   difficulty: 4
   type: scenario_diagnosis
   stem: |-
-    某团队在较大规模数据上训练深层 Transformer 视觉运动策略（使用 BF16 + Pre-LN + AdamW）。前 3 万步损失平稳下降，但在 3.2 万步左右突然出现剧烈的周期性 **Loss Spike（损失从 `0.18` 暴涨到 `4.5`）**，且伴随梯度范数飙升。团队检查了数据管线确认无损坏帧和脏标签，并记录了内部激活统计，发现：**尖峰发生前，某些注意力头的 $Q K^\top / \sqrt{d_k}$ 最大值（Attention Logits）连续几千步单调爬升到 150 以上，softmax 输出几乎坍缩成接近 1.0 的单点脉冲，紧接着权重与梯度剧烈震荡。**
-
-    以下哪项诊断与治理组合最直击根因？
+    BF16、Pre-LN、AdamW 训练中，注意力 logits 峰值逐步超过 150，softmax 接近独热，随后损失和梯度突增。数据已排查，下一步怎么做？
   options:
     - id: A
       text: |-
@@ -1277,3 +1268,227 @@
     - Attention Logits
     - Entropy Collapse
     - Training Stability
+
+- id: v3_ml_generalization_reg
+  domain_id: ml_dl
+  primary_node_id: ml_generalization_reg
+  type: single_choice
+  difficulty: 3
+  stem: 同一个验证集试了 80 组超参数，挑最高成功率汇报。没用验证集反传，为什么结果仍可能偏高？
+  options:
+    - id: A
+      text: 每次验证都会把梯度写回模型参数
+      is_correct: false
+      misconception: 只评估不执行更新，并不会自动改变参数。
+    - id: B
+      text: 超参数数量会改变成功率的分母
+      is_correct: false
+      misconception: 每组成功率的分母仍是该组的试验次数。
+    - id: C
+      text: 挑最优配置也利用了验证集的随机波动
+      is_correct: true
+      rationale: 反复比较会偏向恰好在这批样本上表现好的配置。
+    - id: D
+      text: 独立测试集会放大模型的训练误差
+      is_correct: false
+      misconception: 测试集不参与训练，也不是这里偏差的来源。
+  explanation: 反复比较会偏向恰好在这批样本上表现好的配置。验证集可以用来做选择，最终成绩应在事先留出、从未参与选型的测试集上测量。
+  tags:
+    - 学习理论与损失
+    - 泛化误差、偏差-方差与正则化
+
+- id: v3_ml_loss_contrastive
+  domain_id: ml_dl
+  primary_node_id: ml_loss_contrastive
+  type: single_choice
+  difficulty: 4
+  stem: 一个批次里同一句指令对应两张有效图片。对称 CLIP 损失仍只认对角线配对。怎样改目标，才不会把另一张正确图片当负例？
+  options:
+    - id: A
+      text: 按有效配对构造多正例目标
+      is_correct: true
+      rationale: 问题出在配对关系而非相似度的尺度。
+    - id: B
+      text: 保留对角标签，调低温度
+      is_correct: false
+      misconception: 低温会让高相似度的假负例竞争更强。
+    - id: C
+      text: 增大批次并保留原来的对角标签
+      is_correct: false
+      misconception: 增加样本没有修正已知配对的标签。
+    - id: D
+      text: 对两张图片分别做更强的随机裁剪
+      is_correct: false
+      misconception: 改变输入外观没有改变损失中正负例的定义。
+  explanation: 问题出在配对关系而非相似度的尺度。把同一指令下所有有效图片都标为正例，反向的图到文目标也对应处理，避免训练目标互相矛盾。
+  tags:
+    - 学习理论与损失
+    - 损失函数设计与对比学习 (InfoNCE / Focal)
+
+- id: v3_ml_norm_residual
+  domain_id: ml_dl
+  primary_node_id: ml_norm_residual
+  type: single_choice
+  difficulty: 4
+  stem: 忽略 epsilon，缩放为 1、偏置为 0。对向量 (1,3) 的两项都加 10，哪种归一化的输出保持不变？
+  options:
+    - id: A
+      text: 仅 RMSNorm
+      is_correct: false
+      misconception: RMSNorm 没有先减去均值，整体平移会改变方向。
+    - id: B
+      text: 两种都不变
+      is_correct: false
+      misconception: 均方根随平移变化，不等于标准差。
+    - id: C
+      text: 两种都会变
+      is_correct: false
+      misconception: 去均值后两个向量都变成负一和正一。
+    - id: D
+      text: 仅 LayerNorm
+      is_correct: true
+      rationale: LayerNorm 先减均值，平移项被消掉，标准差不变。
+  explanation: LayerNorm 先减均值，平移项被消掉，标准差不变。RMSNorm 只调整长度，(1,3) 和 (11,13) 方向不同，输出也就不同。
+  tags:
+    - 架构与动力学
+    - 归一化与残差信号传播 (LN / RMSNorm / Pre-LN)
+
+- id: v3_ml_arch_inductive
+  domain_id: ml_dl
+  primary_node_id: ml_arch_inductive
+  type: single_choice
+  difficulty: 2
+  stem: 输入 224×224 图像，ViT 用 16×16 的不重叠图块。换成 8×8，不计特殊 token，单头完整注意力矩阵的元素数变为几倍？
+  options:
+    - id: A
+      text: 原来的 2 倍
+      is_correct: false
+      misconception: 边长减半只说明每一行的图块数翻倍。
+    - id: B
+      text: 原来的 16 倍
+      is_correct: true
+      rationale: 每个方向的图块数从 14 变为 28，序列长度变为四倍。
+    - id: C
+      text: 原来的 4 倍
+      is_correct: false
+      misconception: 这是图块总数的变化，注意力要计算两两关系。
+    - id: D
+      text: 原来的 8 倍
+      is_correct: false
+      misconception: 注意力矩阵的两个轴都随图块总数一起变化。
+  explanation: 每个方向的图块数从 14 变为 28，序列长度变为四倍。注意力矩阵有两个序列维度，元素总数因此变成原来的十六倍。
+  tags:
+    - 架构与动力学
+    - 网络架构归纳偏置与具身增强 (CNN / ViT / SSM)
+
+- id: v3_ml_init_activations
+  domain_id: ml_dl
+  primary_node_id: ml_init_activations
+  type: single_choice
+  difficulty: 4
+  stem: 两层线性网络的隐藏单元权重和偏置都初始化为零，使用 tanh，所有层同步做普通梯度下降。第一步仅输出偏置有梯度，之后隐藏单元会怎样？
+  options:
+    - id: A
+      text: 因每条样本不同而自动分化
+      is_correct: false
+      misconception: 不同样本对每个相同的隐藏单元产生同样的更新。
+    - id: B
+      text: 仍然对称，无法学出不同特征
+      is_correct: true
+      rationale: 隐藏输出为零使第二层权重梯度为零，第二层权重为零又阻断了传给第一层的梯度。
+    - id: C
+      text: 因 tanh 在零点的导数为零而停住
+      is_correct: false
+      misconception: tanh 在原点的导数是一，不是零。
+    - id: D
+      text: 输出偏置变化会打破隐藏单元对称性
+      is_correct: false
+      misconception: 所有隐藏单元共享相同的输出偏置变化。
+  explanation: 隐藏输出为零使第二层权重梯度为零，第二层权重为零又阻断了传给第一层的梯度。只改变输出偏置无法打破这个循环。
+  tags:
+    - 架构与动力学
+    - 权重初始化与现代激活函数 (Kaiming / SwiGLU)
+
+- id: v3_ml_lr_schedules_warmup
+  domain_id: ml_dl
+  primary_node_id: ml_lr_schedules_warmup
+  type: single_choice
+  difficulty: 4
+  stem: 从中断点恢复训练后，权重和 Adam 状态都对得上，学习率却又从零开始爬升。最先核对什么？
+  options:
+    - id: A
+      text: 验证集顺序和验证频率
+      is_correct: false
+      misconception: 按更新步数调度时，验证样本顺序不决定学习率。
+    - id: B
+      text: 模型参数的初始化方差
+      is_correct: false
+      misconception: 参数已从断点恢复，初始方差不会重置调度器。
+    - id: C
+      text: 梯度裁剪阈值和权重衰减系数
+      is_correct: false
+      misconception: 它们改变更新幅度，但不是预热进度计数器。
+    - id: D
+      text: 调度器状态和已完成的更新步数
+      is_correct: true
+      rationale: 优化器状态与调度器进度是两回事。
+  explanation: 优化器状态与调度器进度是两回事。若调度器把当前步当作零，就会重走预热。比较恢复前后连续几步的实际学习率可以验证。
+  tags:
+    - 训练工程
+    - 学习率调度、Warmup 与 Batch Size 缩放
+
+- id: v3_ml_mixed_precision
+  domain_id: ml_dl
+  primary_node_id: ml_mixed_precision
+  type: single_choice
+  difficulty: 1
+  stem: 一次混合精度训练中，损失乘了 1024 再反传。想按真实梯度范数裁剪，裁剪前应做什么？
+  options:
+    - id: A
+      text: 把梯度除以 1024
+      is_correct: true
+      rationale: 反传会把损失上的缩放带到梯度里。
+    - id: B
+      text: 把学习率除以 1024
+      is_correct: false
+      misconception: 学习率不会改变裁剪时读到的梯度范数。
+    - id: C
+      text: 把梯度再乘以 1024
+      is_correct: false
+      misconception: 梯度已随损失放大，再乘会进一步放大。
+    - id: D
+      text: 把裁剪阈值除以 1024
+      is_correct: false
+      misconception: 梯度放大时反而减小阈值会导致过度裁剪。
+  explanation: 反传会把损失上的缩放带到梯度里。先还原梯度，再按原阈值裁剪，才能让裁剪强度不依赖当前缩放倍数。
+  tags:
+    - 训练工程
+    - 混合精度训练 (AMP / Loss Scaling / Master Weights)
+
+- id: v3_ml_training_debugging
+  domain_id: ml_dl
+  primary_node_id: ml_training_debugging
+  type: single_choice
+  difficulty: 1
+  stem: 新训练管线在完整数据上几乎不降损失。先做哪个小实验，最容易发现标签错位或参数没更新？
+  options:
+    - id: A
+      text: 换更大的验证集并延长验证间隔
+      is_correct: false
+      misconception: 验证集大小不能检验模型能否拟合训练数据。
+    - id: B
+      text: 增加数据加载进程并扩大训练批次
+      is_correct: false
+      misconception: 吞吐量变化无法单独定位训练逻辑故障。
+    - id: C
+      text: 关掉增强，反复拟合固定的小批样本
+      is_correct: true
+      rationale: 先排除泛化和随机增强的影响，检查少量固定样本能否被记住。
+    - id: D
+      text: 加入更多正则化并缩短训练轮数
+      is_correct: false
+      misconception: 更强的约束反而让最小拟合测试更难解释。
+  explanation: 先排除泛化和随机增强的影响，检查少量固定样本能否被记住。若仍失败，再逐项核对输入标签、梯度和参数差值；若成功，也不能排除稳定的错误配对。
+  tags:
+    - 训练工程
+    - 训练异常诊断与梯度病理排障
