@@ -10,6 +10,8 @@ import {
   hasFullMastery,
   restoreRungDetails,
   selectFixedSeedExam,
+  selectNodeRetest,
+  selectTopicQuestions,
   selectNextAdaptiveQuestion,
 } from '../engine/catEngine';
 import {
@@ -345,8 +347,8 @@ describe('Direct progress and four-level retests', () => {
     expect(states[node].rungResults?.[1]).toBe('mistake');
     const answeredQuestionIds: string[] = [];
     for (const difficulty of [1, 2, 3, 4]) {
-      const q = selectNextAdaptiveQuestion({ bundle, dag, nodeStates: states, answeredQuestionIds,
-        mode: 'targeted_deep_dive', focusNodeIds: [node], targetCount: 4 })!.question;
+      const ids = selectNodeRetest(bundle, node, { history: [] });
+      const q = bundle.questionMap[ids[answeredQuestionIds.length]];
       expect(q.difficulty).toBe(difficulty);
       answeredQuestionIds.push(q.id);
       states = answer(states, q);
@@ -366,7 +368,7 @@ describe('Direct progress and four-level retests', () => {
   });
 
   it('retains the v2 answered bit positions and round-trips the new details', () => {
-    const oldIds = bundle.questions.filter(q => !q.id.startsWith('v3_'))
+    const oldIds = bundle.questions.filter(q => !/^v\d+_/.test(q.id))
       .map(q => q.id).sort((a,b) => a.localeCompare(b));
     expect(oldIds.length).toBe(192);
     const oldMask = new Uint8Array(24);
@@ -399,5 +401,38 @@ describe('Direct progress and four-level retests', () => {
       rawScore: 1, isDontKnow: false, timeSpentMs: 10, timestamp: stamp };
     restoreRungDetails(states, [h]);
     expect(states[node].rungResults[1]).toBe('unsure');
+  });
+
+  it('keeps paper sets disjoint, in increasing difficulty, with primary sources', () => {
+    const ids = new Set<string>();
+    for (const [topic, count] of [['RUA', 6], ['Skydive', 4], ['经典架构', 16]] as const) {
+      const set = selectTopicQuestions(bundle, topic);
+      expect(set).toHaveLength(count);
+      let level = 0;
+      for (const id of set) {
+        ids.add(id);
+        const item = bundle.questionMap[id];
+        expect(item.difficulty).toBeGreaterThanOrEqual(level);
+        level = item.difficulty;
+        expect(item.references?.[0]).toMatch(/https:\/\/(arxiv\.org|openai\.com)\//);
+      }
+    }
+    expect(ids.size).toBe(26);
+  });
+
+  it('rotates previously answered variants without inflating the level count', () => {
+    for (const n of bundle.ontology.nodes) {
+      const original = selectNodeRetest(bundle, n.id, { history: [] });
+      const second = selectNodeRetest(bundle, n.id, { history: [], cookieStats: {
+        totalAnswered: 4, alignedCount: 4, answeredQuestionIds: original,
+      }});
+      expect(second.map(id => bundle.questionMap[id].difficulty)).toEqual([1, 2, 3, 4]);
+      const changed = second.findIndex((id, i) => id !== original[i]);
+      expect(changed).toBeGreaterThanOrEqual(0);
+      const states = answer(answer(initial(), bundle.questionMap[original[changed]]),
+        bundle.questionMap[second[changed]]);
+      expect(describeNodeProgress(states[n.id]).label).toBe('L' + (changed+1) + ' 通过');
+      expect(hasFullMastery(states[n.id])).toBe(false);
+    }
   });
 });

@@ -189,6 +189,9 @@ export interface LLMConfig {
   model: string;
 }
 
+export const PAPER_TOPICS = ['RUA', 'Skydive', '经典架构'] as const;
+export type PaperTopic = typeof PAPER_TOPICS[number];
+
 export type ExamMode = 'adaptive_panorama' | 'targeted_deep_dive' | 'fixed_seed';
 
 export type FeedbackTiming = 'instant' | 'deferred';
@@ -204,7 +207,8 @@ export interface ActiveSession {
   selectedQuadrants?: NodeQuadrant[];
   focusNodeIds?: string[];
   allowRepeat?: boolean;
-  orderedQuestionIds?: string[]; // Used by fixed_seed mode
+  topic?: PaperTopic;
+  orderedQuestionIds?: string[]; // Seeded tests, topic sets and four-level retests
   answeredQuestionIds: string[];
   currentQuestionId: string | null;
   currentReasonTag: string;

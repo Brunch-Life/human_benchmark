@@ -168,7 +168,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
         ? '七科均衡自适应摸底'
         : '具身主线自适应探查'
       : session.mode === 'targeted_deep_dive'
-        ? '阶梯专项深潜 / 复测'
+        ? session.topic ? '专题 · ' + session.topic : '专项练习 / 复测'
         : `同卷对标 · ${session.seed}`;
 
   const handleToggleOption = (canonicalId: string) => {

@@ -70,10 +70,10 @@ function base64UrlToUtf8(b64url: string): string {
 
 function getSortedQuestionIds(bundle: QuestionBankBundle): string[] {
   // v2 stores answers by bit index. Keep its 192 IDs first, then append new sets.
-  const ids = bundle.questions.map(q => q.id);
-  const sorted = (list: string[]) => list.sort((a, b) => a.localeCompare(b));
-  return [...sorted(ids.filter(id => !id.startsWith('v3_'))),
-          ...sorted(ids.filter(id => id.startsWith('v3_')))];
+  const generation = (id: string) => Number(/^v(\d+)_/.exec(id)?.[1] ?? 2);
+  return bundle.questions.map(q => q.id).sort((a, b) =>
+    generation(a) - generation(b) || a.localeCompare(b)
+  );
 }
 
 function getSortedNodes(bundle: QuestionBankBundle) {

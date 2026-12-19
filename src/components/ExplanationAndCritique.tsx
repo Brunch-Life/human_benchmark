@@ -31,7 +31,7 @@ import {
   type QuestionItem,
   type ResponseVerdict,
 } from '../types/benchmark';
-import { MathMarkdown } from './MathMarkdown';
+import { MathMarkdown, QuestionReferences } from './MathMarkdown';
 
 interface ExplanationAndCritiqueProps {
   question: QuestionItem;
@@ -269,12 +269,7 @@ export const ExplanationAndCritique: React.FC<ExplanationAndCritiqueProps> = ({
               <b>{displayLabel}：</b><MathMarkdown inline content={option.misconception ?? option.text} />
             </div>
           ))}
-        {question.references && question.references.length > 0 && (
-          <div className="border-t border-slate-100 pt-3 text-[11px] text-slate-500">
-            <span className="font-semibold text-slate-600">参考论文/资料：</span>
-            {question.references.join(' · ')}
-          </div>
-        )}
+          <QuestionReferences references={question.references} />
         </details>
       </div>
 

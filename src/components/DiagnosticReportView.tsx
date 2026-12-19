@@ -534,6 +534,10 @@ export const DiagnosticReportView: React.FC<DiagnosticReportViewProps> = ({
           bundle={bundle}
           dag={dag}
           nodeStates={profile.nodeStates}
+          answeredIds={new Set([
+            ...profile.history.map(h => h.questionId),
+            ...(profile.cookieStats?.answeredQuestionIds ?? []),
+          ])}
           onDrillNode={onDrillNode}
           onRetestNode={onRetestNode}
         />

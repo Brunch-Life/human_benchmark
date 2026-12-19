@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Database, Eye, EyeOff, Search } from 'lucide-react';
 import {
   CRITIQUE_LABELS,
+  PAPER_TOPICS,
   DIFFICULTY_LABELS,
   QUESTION_TYPE_LABELS,
   type DomainId,
@@ -9,7 +10,7 @@ import {
   type QuestionCritique,
   type QuestionType,
 } from '../types/benchmark';
-import { CodeBlock, MathMarkdown } from './MathMarkdown';
+import { CodeBlock, MathMarkdown, QuestionReferences } from './MathMarkdown';
 
 interface BankInspectorViewProps {
   bundle: QuestionBankBundle;
@@ -23,6 +24,7 @@ export const BankInspectorView: React.FC<BankInspectorViewProps> = ({
   const [domainFilter, setDomainFilter] = useState<DomainId | 'all'>('all');
   const [typeFilter, setTypeFilter] = useState<QuestionType | 'all'>('all');
   const [diffFilter, setDiffFilter] = useState<number | 'all'>('all');
+  const [topic, setTopic] = useState('');
   const [query, setQuery] = useState('');
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
 
@@ -49,13 +51,14 @@ export const BankInspectorView: React.FC<BankInspectorViewProps> = ({
       if (domainFilter !== 'all' && item.domain_id !== domainFilter) return false;
       if (typeFilter !== 'all' && item.type !== typeFilter) return false;
       if (diffFilter !== 'all' && item.difficulty !== diffFilter) return false;
+      if (topic && item.tags?.[0] !== topic) return false;
       if (qLower) {
         const hay = `${item.id} ${item.primary_node_id} ${item.stem} ${(item.tags ?? []).join(' ')}`.toLowerCase();
         if (!hay.includes(qLower)) return false;
       }
       return true;
     });
-  }, [bundle, domainFilter, typeFilter, diffFilter, query]);
+  }, [bundle, domainFilter, typeFilter, diffFilter, query, topic]);
 
   const toggleReveal = (id: string) => {
     setRevealedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -135,6 +138,11 @@ export const BankInspectorView: React.FC<BankInspectorViewProps> = ({
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+        <select aria-label="按专题筛选" value={topic} onChange={e => setTopic(e.target.value)}
+          className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs">
+          <option value="">全部专题</option>
+          {PAPER_TOPICS.map(t => <option key={t}>{t}</option>)}
+        </select>
         <div className="relative flex-1 min-w-[200px]">
           <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -310,6 +318,7 @@ export const BankInspectorView: React.FC<BankInspectorViewProps> = ({
                       .join(', ')}
                   </div>
                   <MathMarkdown content={q.explanation} />
+                  <QuestionReferences references={q.references} />
                 </div>
               )}
             </div>

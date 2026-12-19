@@ -207,7 +207,7 @@ function main() {
         continue;
       }
 
-      const minCount = domain.id === 'embodied_ai' ? 64 : 32;
+      const minCount = domain.id === 'embodied_ai' ? 80 : 40;
       if (items.length < minCount) {
         errors.push(`Domain ${domain.id} has ${items.length} questions, expected >= ${minCount}`);
       }
@@ -366,9 +366,13 @@ function main() {
           }
         }
 
-        // Short worked answers are fine; every option must also explain its reasoning.
-        if (typeof q.explanation !== 'string' || q.explanation.trim().length < 40) {
-          errors.push(`${label}: explanation must be >= 40 chars, got ${q.explanation?.trim()?.length ?? 0}`);
+        // Count both parts of the feedback, not filler in the expandable text.
+        const reasoning = Array.isArray(q.options) ? q.options.map(o =>
+          o.is_correct ? o.rationale : o.misconception
+        ).filter(text => typeof text === 'string').join('').trim().length : 0;
+        if (typeof q.explanation !== 'string' || q.explanation.trim().length < 40 ||
+            q.explanation.trim().length + reasoning < 80) {
+          errors.push(`${label}: expected >= 40 chars of explanation, >= 80 with option feedback`);
         } else {
           checkControlChars(q.explanation, `${label}.explanation`, errors);
           validateKatexInText(q.explanation, `${label}.explanation`, errors);
@@ -418,8 +422,8 @@ function main() {
     for (const node of nodes) {
       const qs = nodeQuestions.get(node.id) ?? [];
       const uniqueDiffs = [...new Set(qs.map((x) => x.difficulty))].sort((a, b) => a - b);
-      if (qs.length < 4) {
-        errors.push(`Node ${node.id} has only ${qs.length} question(s), expected >= 4`);
+      if (qs.length < 5) {
+        errors.push(`Node ${node.id} has only ${qs.length} question(s), expected >= 5`);
         continue;
       }
       if (uniqueDiffs.length < 4) {

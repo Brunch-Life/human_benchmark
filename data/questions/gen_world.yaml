@@ -1488,3 +1488,353 @@
   tags:
     - 视频与世界模型
     - 物理世界模型与具身策略评估/规划
+
+- id: v4_gw_vae_vq
+  domain_id: gen_world
+  primary_node_id: gw_vae_vq
+  difficulty: 2
+  type: single_choice
+  stem: VQ-VAE 把一张 RGB 图像编码为 8×8 个索引，码本有 1024 项。索引用最短固定位宽紧密打包，不计码本和文件头，码流多大？
+  options:
+    - id: A
+      text: 每张图的索引码流为 80 字节
+      is_correct: true
+      rationale: 每个索引占十位，六十四个索引共六百四十位。
+    - id: B
+      text: 每张图的索引码流为 64 字节
+      is_correct: false
+      misconception: 以为每个索引固定一字节，容量不足以寻址码本
+    - id: C
+      text: 每张图的索引码流为 128 字节
+      is_correct: false
+      misconception: 忽略按位紧密打包，给每个索引按整字节对齐
+    - id: D
+      text: 每张图的索引码流为 640 字节
+      is_correct: false
+      misconception: 把索引总长度的位数直接当成字节数
+  explanation: 1024 项需要用 10 位表示索引，图像的潜网格有 8×8=64 个位置，每个位置只保存一个索引。把所有索引按位连起来得到 640 位，即 80 字节；原图的颜色通道数不会再乘进这段码流。
+  tags:
+    - VQVAE
+    - 码本索引
+
+- id: v4_gw_ddpm_score
+  domain_id: gen_world
+  primary_node_id: gw_ddpm_score
+  difficulty: 3
+  type: single_choice
+  stem: 一维扩散过程对等权、左右对称的两个动作峰加高斯噪声。某时刻的加噪密度仍是双峰，网络学到的精确边缘 score 在正中间为零。如何解释？
+  options:
+    - id: A
+      text: 分数为零说明该位置是一个高概率峰
+      is_correct: false
+      misconception: 把对数密度的一阶驻点等同于概率峰值
+    - id: B
+      text: 两个动作模式各自在该位置的分数都为零
+      is_correct: false
+      misconception: 把混合密度的驻点误当成各成分的驻点
+    - id: C
+      text: 两个模式在该位置贡献相反，分数抵消
+      is_correct: true
+      rationale: 对称性使边缘密度的一阶导在中间为零，那里也可以是谷底。
+    - id: D
+      text: 模型已经将两个动作模式合并为一峰
+      is_correct: false
+      misconception: 用单点的一阶导数否定已知的双峰形状
+  explanation: 分数是对数密度对动作的一阶导，不代表密度值。中间位置处，左右两边的密度导数由对称性成对抵消，所以精确分数为零；这与中间是两个峰之间的谷并不矛盾，需要看附近的密度变化才能区分峰和谷。
+  tags:
+    - 扩散
+    - score
+    - 双峰
+
+- id: v4_gw_sampling_prediction
+  domain_id: gen_world
+  primary_node_id: gw_sampling_prediction
+  difficulty: 2
+  type: single_choice
+  stem: DDIM 设 η=0，网络、条件及采样时间步表固定，计算也是确定性的。想保留这套配置，但在多次采样间引入随机性。应该怎么做？
+  options:
+    - id: A
+      text: 每次设置新种子，但重用已生成的初始噪声
+      is_correct: false
+      misconception: 只改随机数状态，确定性轨迹的输入并没有变化
+    - id: B
+      text: 每次独立抽取初始噪声，再走同一套更新
+      is_correct: true
+      rationale: 确定性更新可以把不同初始噪声映射成不同输出。
+    - id: C
+      text: 同一初始噪声分别以单条和批量形式计算
+      is_correct: false
+      misconception: 将批处理方式当成了额外的随机输入
+    - id: D
+      text: 用同一初始噪声重复整轮，再平均两轮结果
+      is_correct: false
+      misconception: 两轮既没有改输入也没有注入新噪声
+  explanation: η 为零时，采样过程不会在每个反向步额外抽噪声，给定相同初始噪声就会沿同一条轨迹。确定性只约束单个起点的结果，并不要求所有起点输出一样；重新抽取起点就可以保留整个确定性更新规则。
+  tags:
+    - DDIM
+    - 确定性采样
+
+- id: v4_gw_cfg_conditioning
+  domain_id: gen_world
+  primary_node_id: gw_cfg_conditioning
+  difficulty: 3
+  type: single_choice
+  stem: 同一噪声步，条件密度 p_c 和无条件密度 p 均为正，对应的 score 为 c 和 u。CFG 的 u+2(c−u) 是下列哪个表达式的对数梯度？
+  options:
+    - id: A
+      text: 密度表达式是 p_c·p
+      is_correct: false
+      misconception: 相乘对应两个分数相加，漏掉了条件与无条件分数之差。
+    - id: B
+      text: 密度表达式是 p_c²·p
+      is_correct: false
+      misconception: 虽平方了条件密度，却未给无条件项的系数取负
+    - id: C
+      text: 密度表达式是 p_c/p²
+      is_correct: false
+      misconception: 把系数二指定给了无条件项，漏掉条件项倍增
+    - id: D
+      text: 密度表达式是 p_c²/p
+      is_correct: true
+      rationale: 系数展开为两个条件分数减去一个无条件分数。
+  explanation: 把引导分数展开为 2c−u。由于 c 和 u 是该噪声步条件密度与无条件密度的对数梯度，结果就是 2 log p_c−log p 的梯度，对应 p_c²/p。这个等式只涉及当前噪声步的分数，不是在断言整条采样链的最终分布。
+  tags:
+    - CFG
+    - 条件密度
+
+- id: v4_gw_flow_matching
+  domain_id: gen_world
+  primary_node_id: gw_flow_matching
+  difficulty: 2
+  type: single_choice
+  stem: 在同一个时间 t 和位置 x，等概率出现两种流匹配监督速度 −2 和 4。网络只看 (t,x)，以均方误差训练。该点的最优速度预测是多少？
+  options:
+    - id: A
+      text: 最优预测速度为 −2
+      is_correct: false
+      misconception: 把向量场回归误当成了任选一个概率峰
+    - id: B
+      text: 最优预测速度为 1
+      is_correct: true
+      rationale: 均方误差在条件平均处最小，两种速度等权。
+    - id: C
+      text: 最优预测速度为 3
+      is_correct: false
+      misconception: 将速度取绝对值后平均，抹去了方向信息
+    - id: D
+      text: 最优预测速度为 4
+      is_correct: false
+      misconception: 偏向了较大的目标值，而未权衡两侧平方误差
+  explanation: 给定同一个时空输入，网络无法区分样本来自哪条训练路径，只能输出同一速度。此处要最小化两个平方误差的平均，对预测速度求导并令它为零，得到两个监督值的平均数 1。这不要求 1 本身出现在监督样本中。
+  tags:
+    - FlowMatching
+    - 条件期望
+
+- id: v4_gw_video_autoregressive
+  domain_id: gen_world
+  primary_node_id: gw_video_autoregressive
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 两版视频模型的单帧感知误差接近。已固定光照和相机，其中一版在运动中会让物体表面纹理闪烁。哪项测量最能区分两版的时序表现？
+  options:
+    - id: A
+      text: 跟踪可见表面点，比较对齐后的颜色波动
+      is_correct: true
+      rationale: 运动补偿让测量对准同一物理表面，而不是固定像素。
+    - id: B
+      text: 固定图像坐标，比较相邻帧的像素变化
+      is_correct: false
+      misconception: 固定像素的变化混入了物体移动造成的变化
+    - id: C
+      text: 比较两版视频各帧的全图颜色直方图
+      is_correct: false
+      misconception: 全局统计会掩盖表面点之间交换颜色的问题
+    - id: D
+      text: 比较每帧目标框的面积与形状变化
+      is_correct: false
+      misconception: 定位准确不保证框内纹理能跨帧保持一致
+  explanation: 时序闪烁指同一表面点的颜色在相邻时刻不一致。先对可靠可见的点做跨帧对应，再看对齐后的颜色变化，可以排除图像坐标变化这一主要干扰。逐帧感知误差或全局直方图都可能在纹理跳变时保持接近。
+  tags:
+    - 视频生成
+    - 时序一致性
+
+- id: v4_gw_world_model_arch
+  domain_id: gen_world
+  primary_node_id: gw_world_model_arch
+  difficulty: 2
+  type: single_choice
+  stem: 用 RSSM 比较不同的五步候选动作。当前观测已经并入潜状态，但未来图像尚不可见。开环推演中，下一时刻的随机潜变量怎样产生？
+  options:
+    - id: A
+      text: 每步编码同一张起始图像，重采后验
+      is_correct: false
+      misconception: 把当前观测误当成了每个未来时刻的观测
+    - id: B
+      text: 每步从固定标准正态抽样，独立于候选动作
+      is_correct: false
+      misconception: 把条件动力学先验误当成不随时间或动作变化的固定先验
+    - id: C
+      text: 每步复用当前潜变量，只更新未来的动作索引
+      is_correct: false
+      misconception: 认为动作能影响状态，却省略了关键的潜状态转移
+    - id: D
+      text: 每步用动作更新潜状态，再从动力学先验抽样
+      is_correct: true
+      rationale: RSSM 的想象展开用动作条件下的递归状态给下一潜变量提供先验。
+  explanation: 观测后验用于把真实图像中的信息并入当前状态。候选动作推演拿不到未来图像，所以要先用递归动力学推进隐状态，再由对应的随机先验分布抽取潜变量。这样不同动作可以给出不同的未来状态分布。
+  tags:
+    - RSSM
+    - 开环滚动
+
+- id: v4_gw_embodied_world_sim
+  domain_id: gen_world
+  primary_node_id: gw_embodied_world_sim
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 杯底有两种摩擦系数，静止图像完全相同，同样的小推力却会产生不同位移。规划前如何判断这次是哪一种？
+  options:
+    - id: A
+      text: 保持物体静止，多取几张同视角图像
+      is_correct: false
+      misconception: 重复收集不含摩擦差别的静止观测也无法区分
+    - id: B
+      text: 增加规划推演步数，读取模型最终位置
+      is_correct: false
+      misconception: 延长想象推演不会给当前真实摩擦增加证据
+    - id: C
+      text: 做一次已知小推，记录物体的实际位移
+      is_correct: true
+      rationale: 真实的动作响应在给定推力下可用于区分这两种摩擦。
+    - id: D
+      text: 保持同一初始图像，增加模型采样次数
+      is_correct: false
+      misconception: 重复采样可以表达两种可能性，却无法判定本次是哪种
+  explanation: 起始图像在两类条件下相同，模型即使知道有两种摩擦，也不能据此识别当前实例。题设给出了有区分度的试探动作，记录真实位移就得到可用于更新摩擦判断的新证据。只看静态画面或延长模型推演并没有这种信息。
+  tags:
+    - 世界模型
+    - 主动辨识
+    - 部分可观测
+
+- id: v5_learning_04
+  domain_id: gen_world
+  primary_node_id: gw_vae_vq
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 复现原版 VQ-VAE：训练图像重建正常，但逐位置均匀抽取码本索引再解码时，图像结构混乱。按原论文，接下来该训练什么？
+  options:
+    - id: A
+      text: 在图像像素上训练生成器，再编码抽样
+      is_correct: false
+      misconception: 把先验建模移到像素空间，未用于生成潜索引
+    - id: B
+      text: 用重建误差再训练解码器，保留均匀抽样
+      is_correct: false
+      misconception: 把索引分布不匹配主要归咎于解码器不够强
+    - id: C
+      text: 估计各位置的索引频率，再独立抽样
+      is_correct: false
+      misconception: 匹配每个位置的边缘分布却漏掉跨位置依赖
+    - id: D
+      text: 用编码的索引网格训练自回归先验
+      is_correct: true
+      rationale: 原文在量化表征之上另拟合先验，用已有位置预测下一个索引。
+  explanation: 重建时，解码器接收的是由图像编码出的索引网格，邻近位置的索引往往有依赖。逐位置均匀抽取不会保留这种结构。原论文在学好离散表示后，用编码得到的网格训练自回归先验，生成时先从先验抽索引，再解码。
+  tags:
+    - 经典架构
+    - VQ-VAE
+    - 离散先验
+  references:
+    - Neural Discrete Representation Learning · https://arxiv.org/abs/1711.00937
+
+- id: v5_learning_05
+  domain_id: gen_world
+  primary_node_id: gw_ddpm_score
+  difficulty: 3
+  type: single_choice
+  stem: DDPM 的噪声表和标准正态先验都固定。将非零的末端 KL 项加回变分损失，去噪网络的梯度会怎样？
+  options:
+    - id: A
+      text: 只改标量损失，不改网络参数梯度
+      is_correct: true
+      rationale: 末端 KL 的两个分布都没有去噪网络参数。
+    - id: B
+      text: 给网络梯度增加一项，把末端噪声推向先验
+      is_correct: false
+      misconception: 把固定的前向末端分布误当成网络输出
+    - id: C
+      text: 只影响最大时间步对应的噪声预测梯度
+      is_correct: false
+      misconception: 把末端分布的 KL 混同于最大时间步的逆转移误差
+    - id: D
+      text: 给各步的去噪梯度乘一个全局系数
+      is_correct: false
+      misconception: 把目标中的加法常数误认为梯度权重
+  explanation: 这一项比较正向加噪后的末端条件分布与固定采样先验。前者由数据样本和噪声表决定，后者是预设的标准正态，二者都不含去噪网络参数。因此它可以影响目标函数的数值，却不会改变该网络的训练梯度。
+  tags:
+    - 经典架构
+    - DDPM
+    - 变分目标
+  references:
+    - Denoising Diffusion Probabilistic Models · https://arxiv.org/abs/2006.11239
+
+- id: v5_learning_06
+  domain_id: gen_world
+  primary_node_id: gw_flow_matching
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: DiT 的 adaLN-Zero 块中，缩放增量和偏移已初始化为零，整个块却不是恒等映射。还该检查哪里？
+  options:
+    - id: A
+      text: 检查位置向量是否在每一层重新置零
+      is_correct: false
+      misconception: 位置向量不负责将注意力和前馈残差关掉
+    - id: B
+      text: 检查自注意力的归一化维度是否覆盖序列
+      is_correct: false
+      misconception: 把注意力归一化当成残差分支的启停开关
+    - id: C
+      text: 检查相加前的残差门控是否初值为零
+      is_correct: true
+      rationale: 仅关掉条件调制不足以取消残差；门控为零才能保留原输入。
+    - id: D
+      text: 检查分类条件嵌入是否与时间嵌入均为零
+      is_correct: false
+      misconception: 把条件输入没有变化误当成变换支路没有输出
+  explanation: 在常用的仿射写法中，零偏移和零缩放增量只会保留归一化结果，注意力和前馈层仍可产生非零输出。adaLN-Zero 还给两个残差分支的输出加上零初始化的门控，因此初始时主干只通过恒等捷径。
+  tags:
+    - 经典架构
+    - DiT
+    - adaLN-Zero
+  references:
+    - Scalable Diffusion Models with Transformers · https://arxiv.org/abs/2212.09748
+
+- id: v5_learning_07
+  domain_id: gen_world
+  primary_node_id: gw_world_model_arch
+  difficulty: 2
+  type: single_choice
+  stem: DreamerV3 想象出两个当前奖励为 0 的状态：一个回合已结束，另一个只是奖励延迟。哪个输出直接区分两者？
+  options:
+    - id: A
+      text: 读取该状态的即时奖励预测
+      is_correct: false
+      misconception: 把当步没有奖励与不再有后续奖励混为一谈
+    - id: B
+      text: 读取该状态的回合继续概率
+      is_correct: true
+      rationale: 继续预测器直接建模终止标志，其结果影响后续回报的折扣。
+    - id: C
+      text: 读取该状态的下一潜变量预测熵
+      is_correct: false
+      misconception: 把状态转移的不确定性误当成了终止概率
+    - id: D
+      text: 读取该状态的图像重建置信度
+      is_correct: false
+      misconception: 把观测重建质量误当成任务的回合边界
+  explanation: 世界模型分别预测当前奖励和回合是否继续，两者不是同一个信号。在想象轨迹上，继续概率进入回报递推的折扣项：接近零表示后续奖励不再计入当前回合，接近一则保留未来奖励的贡献，即使当前奖励为零。
+  tags:
+    - 经典架构
+    - DreamerV3
+    - 回合继续预测
+  references:
+    - Mastering Diverse Domains through World Models · https://arxiv.org/abs/2301.04104

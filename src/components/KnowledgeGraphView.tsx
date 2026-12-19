@@ -35,6 +35,7 @@ interface KnowledgeGraphViewProps {
   bundle: QuestionBankBundle;
   dag: DagIndex;
   nodeStates: Record<string, NodeState>;
+  answeredIds: Set<string>;
   onDrillNode: (nodeId: string) => void;
   onRetestNode: (nodeId: string) => void;
 }
@@ -43,6 +44,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   bundle,
   dag,
   nodeStates,
+  answeredIds,
   onDrillNode,
   onRetestNode,
 }) => {
@@ -89,6 +91,10 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
   const activeNode = activeNodeId ? bundle.nodeMap[activeNodeId] : null;
   const activeState = activeNodeId ? nodeStates[activeNodeId] : null;
+
+  const remainingCount = activeNodeId ? bundle.questions.filter(q =>
+    q.primary_node_id === activeNodeId && !answeredIds.has(q.id)
+  ).length : 0;
 
   const renderRungPills = (nodeId: string, st: NodeState) => {
     const rungs = rungsByNode.get(nodeId) ?? [];
@@ -531,12 +537,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  disabled={rungsByNode.get(activeNode.id)?.every(d => !!activeState.rungResults?.[d])}
+                  disabled={remainingCount === 0}
                   onClick={() => onDrillNode(activeNode.id)}
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" />
-                  {rungsByNode.get(activeNode.id)?.every(d => !!activeState.rungResults?.[d]) ? '已全部作答' : '继续未测题'}
+                  {remainingCount === 0 ? '已全部作答' : `继续未测题（${remainingCount}）`}
                 </button>
                 <button
                   type="button"

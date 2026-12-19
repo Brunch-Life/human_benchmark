@@ -22,8 +22,10 @@ import {
   computeDomainSummaries,
   getOverallQuadrantCounts,
   getTotalAnsweredCount,
+  selectTopicQuestions,
 } from '../engine/catEngine';
 import {
+  PAPER_TOPICS,
   QUADRANT_META,
   type ActiveSession,
   type DomainFocus,
@@ -272,6 +274,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+        <div>
+          <h2 className="text-sm font-bold text-slate-900">前沿与经典</h2>
+          <p className="mt-1 text-xs text-slate-500">按专题练习，答题后可查看原文。</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {PAPER_TOPICS.map(topic => (
+            <button key={topic} type="button"
+              onClick={() => onStartExam({
+                mode: 'targeted_deep_dive', topic, targetCount: 'all_unanswered',
+                feedbackTiming: 'instant', allowRepeat: true,
+              })}
+              className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-800 hover:bg-indigo-100">
+              {topic} · {selectTopicQuestions(bundle, topic).length} 题
+            </button>
+          ))}
+        </div>
+      </section>
 
       {/* 3 Launch Modes Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

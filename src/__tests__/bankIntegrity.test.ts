@@ -58,8 +58,8 @@ describe('v2 Question Bank & Ontology Integrity', () => {
     expect(dag.crossDomainEdges.length).toBeGreaterThanOrEqual(50);
   });
 
-  it('contains >= 256 questions with 4-rung ladders (L1..L4, 0 L5) on every single node', () => {
-    expect(bundle.questions.length).toBeGreaterThanOrEqual(256);
+  it('contains >= 346 questions with 4-rung ladders (L1..L4, 0 L5) on every single node', () => {
+    expect(bundle.questions.length).toBeGreaterThanOrEqual(346);
     expect(
       bundle.questions.filter((q) => q.domain_id === 'embodied_ai').length
     ).toBeGreaterThanOrEqual(64);
@@ -92,6 +92,9 @@ describe('v2 Question Bank & Ontology Integrity', () => {
 
     for (const n of bundle.ontology.nodes) {
       const diffs = byNode.get(n.id) ?? [];
+      expect(bundle.questions.filter(q =>
+        q.primary_node_id === n.id && q.id.startsWith('v4_')
+      )).toHaveLength(1);
       expect([...new Set(diffs)].sort(), n.id).toEqual([1, 2, 3, 4]);
       const minD = Math.min(...diffs);
       expect(minD, `node ${n.id} min diff`).toBeLessThanOrEqual(2);

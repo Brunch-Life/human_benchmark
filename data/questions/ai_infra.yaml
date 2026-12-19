@@ -1616,3 +1616,289 @@
   tags:
     - 推理与系统优化
     - 具身端侧实时部署 (Warmup / CUDA Graph / Orin)
+
+- id: v4_inf_memory_anatomy
+  domain_id: ai_infra
+  primary_node_id: inf_memory_anatomy
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 用 PyTorch 原生 CUDA 缓存分配器训练。迭代后 allocated 回到原水平，reserved 却仍高出很多。两者的差额表示什么？
+  options:
+    - id: A
+      text: 计算图仍持有迭代中的前向激活
+      is_correct: false
+      misconception: 仍被计算图持有的张量会计入已分配显存，而不是只计入保留值。
+    - id: B
+      text: 优化器延迟初始化了动量张量
+      is_correct: false
+      misconception: 新建且仍存在的优化器张量也会计入已分配显存。
+    - id: C
+      text: 缓存分配器保留着未分配的空间
+      is_correct: true
+      rationale: reserved 包含分配器向设备保留但当前未分配给活跃张量的内存。
+    - id: D
+      text: 上轮留下的梯度缓冲没有释放
+      is_correct: false
+      misconception: 仍有引用的梯度缓冲会反映在活跃分配上，而非仅反映在差额上。
+  explanation: 已分配值统计当前由该分配器分给活跃张量的显存。保留值还包括分配器握着、目前未分给张量的空间，其中可能有可复用空间，也可能有碎片。两者差额本身不是活跃张量的大小，不能据此断言激活泄漏。
+  tags:
+    - 显存
+    - 缓存分配器
+
+- id: v4_inf_dp_zero_fsdp
+  domain_id: ai_infra
+  primary_node_id: inf_dp_zero_fsdp
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: FSDP 全分片时某层前向一结束就释放完整权重，反向前再 all-gather。若改为把这份权重保留到该层反向用完，其余分片规则不变，会怎样？
+  options:
+    - id: A
+      text: 省去前向聚合，延长完整权重驻留
+      is_correct: false
+      misconception: 要保留前向用过的权重，首先仍需在前向前拿到完整权重。
+    - id: B
+      text: 省去梯度归约，延长完整权重驻留
+      is_correct: false
+      misconception: 保留参数副本不会替代跨进程汇总并分片梯度的通信。
+    - id: C
+      text: 省去反向聚合，缩短完整权重驻留
+      is_correct: false
+      misconception: 减少了一次通信并不表示更少驻留，完整副本恰好是靠多留一段时间才可复用。
+    - id: D
+      text: 省去反向聚合，延长完整权重驻留
+      is_correct: true
+      rationale: 反向可以复用前向的完整副本，但这个副本必须跨过前向和反向之间的间隔。
+  explanation: 前向仍要先把权重分片聚成该层计算所需的完整权重。保留它能省去反向开始前为同一层重新聚合参数的操作，却让完整副本在两次计算之间一直占用显存。梯度仍按原规则归约并分片，因为没有改动梯度通信。
+  tags:
+    - FSDP
+    - 参数分片
+
+- id: v4_inf_3d_parallelism
+  domain_id: ai_infra
+  primary_node_id: inf_3d_parallelism
+  difficulty: 2
+  type: single_choice
+  stem: 两张卡分别持有序列的前半和后半段，各算本地查询的输出。对单层全局因果注意力的前向计算，哪边需要对方的 K/V 或等价信息？
+  options:
+    - id: A
+      text: 后半段需要前半段的信息
+      is_correct: true
+      rationale: 后半段查询可以看前半段键值，前半段查询看不到未来的后半段。
+    - id: B
+      text: 前半段需要后半段的信息
+      is_correct: false
+      misconception: 把因果掩码的时间方向倒过来，允许早期位置看未来。
+    - id: C
+      text: 两边都需要对方的信息
+      is_correct: false
+      misconception: 把全局因果注意力理解成全局双向注意力，忽略了未来键被遮盖。
+    - id: D
+      text: 两边都可只读本地信息
+      is_correct: false
+      misconception: 把上下文的物理切分误认为模型只能在每张卡内部做局部注意力。
+  explanation: 全局因果注意力允许查询读取自己和更早的位置。前半段的查询所需键值都在本卡；后半段的查询还要考虑前半段的键值。这里问的是结果对数据的依赖，不是特定内核的通信实现，内核也可以传递等价的部分结果。
+  tags:
+    - 上下文并行
+    - 因果注意力
+
+- id: v4_inf_roofline_kvcache
+  domain_id: ai_infra
+  primary_node_id: inf_roofline_kvcache
+  difficulty: 3
+  type: single_choice
+  stem: 解码每步固定读 12 GB 权重，每个请求还读 0.5 GB 历史 KV，并产出一个 token。只计这两项，批量从 8 增到 48，每个新 token 的读量和主要来源怎么变？
+  options:
+    - id: A
+      text: 2 降至 0.25 GB，仍以权重为主
+      is_correct: false
+      misconception: 摊薄权重时漏掉了每增加一个请求就多出一份 KV 读取。
+    - id: B
+      text: 2 降至 0.75 GB，转为 KV 为主
+      is_correct: true
+      rationale: 每 token 读量是 12 除以批量再加 0.5；批量 48 时 KV 总读量 24 GB，超过固定权重读量。
+    - id: C
+      text: 2 降至 0.75 GB，仍以权重为主
+      is_correct: false
+      misconception: 读量算对了，但比较两项贡献时没有按批量累加 KV 读量。
+    - id: D
+      text: 全程 2 GB，转为 KV 为主
+      is_correct: false
+      misconception: 看到了 KV 总量上升，却仍沿用小批量时每 token 分摊到的权重读量。
+  explanation: 固定的 12 GB 权重由当步输出的所有 token 共同分摊，单请求的 0.5 GB KV 读取不会被批量摊薄。两档批量下每 token 分别读 2 和 0.75 GB；到 48 路时，KV 共读 24 GB，已经超过权重。
+  tags:
+    - KV缓存
+    - 解码访存
+
+- id: v4_inf_flash_attention
+  domain_id: ai_infra
+  primary_node_id: inf_flash_attention
+  difficulty: 2
+  type: single_choice
+  stem: 同一查询的 K/V 分成两块，各自在块内做 softmax 后输出 u、v。以同一个最大分数作基准，两块的未归一化权重之和分别为 3 和 1。全局输出怎么算？
+  options:
+    - id: A
+      text: 0.5u + 0.5v
+      is_correct: false
+      misconception: 把两个各自归一的块视作对全局输出贡献相同。
+    - id: B
+      text: 0.25u + 0.75v
+      is_correct: false
+      misconception: 用与指数和反向的权重，反而给小质量的块更大贡献。
+    - id: C
+      text: 0.75u + 0.25v
+      is_correct: true
+      rationale: 各块的指数和占全局指数和的 3/4 和 1/4，正是其局部输出的混合权重。
+    - id: D
+      text: 3u + v，不再归一化
+      is_correct: false
+      misconception: 恢复了两个局部分子，却漏除全局 softmax 的分母。
+  explanation: 块内输出各自除过一个局部分母。把它们分别乘回同一基准下的指数和，便恢复了两个加权和的分子；相加后再除以总指数和 4，就等价于对拼起来的整行做一次 softmax，无需保存整行分数。
+  tags:
+    - FlashAttention
+    - 分块softmax
+
+- id: v4_inf_speculative_batching
+  domain_id: ai_infra
+  primary_node_id: inf_speculative_batching
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 贪心投机解码每轮提出 4 个候选，只提交匹配前缀和目标模型补的一个 token。比较两种草稿模型的端到端吞吐量，每轮至少应记录什么？
+  options:
+    - id: A
+      text: 草稿生成时长与各位置边际命中率
+      is_correct: false
+      misconception: 边际命中率不反映匹配是否连续，也没有算目标模型验证开销。
+    - id: B
+      text: 目标验证时长和草稿候选总个数
+      is_correct: false
+      misconception: 提出的候选未必提交，验证时间也不包含草稿生成的成本。
+    - id: C
+      text: 首个候选的命中情况和额外显存
+      is_correct: false
+      misconception: 只看首个候选无法推知后续提交多少，也没直接测这轮耗时。
+    - id: D
+      text: 实际提交数与整轮墙钟时间
+      is_correct: true
+      rationale: 汇总实际推进的 token 和包括草稿、验证在内的完整耗时，才能比较同条件下的端到端吞吐。
+  explanation: 同样数量的匹配，集中在草稿前部和出现在第一次拒绝之后，对本轮可提交长度的贡献不同。应累计实际提交的输出 token，用总耗时作分母；计时要纳入草稿、验证及调度开销，而非只量其中一个阶段。
+  tags:
+    - 投机解码
+    - 端到端吞吐
+
+- id: v4_inf_quantization
+  domain_id: ai_infra
+  primary_node_id: inf_quantization
+  difficulty: 2
+  type: single_choice
+  stem: 一组权重做对称 INT4 量化，整数取值为 −7 到 7，绝对值最大的权重 14 映射到 7。按最近整数舍入，权重 0.8 量化后再反量化是多少？
+  options:
+    - id: A
+      text: 重建值为 0
+      is_correct: true
+      rationale: 缩放步长为 2，0.8 除以 2 得 0.4，舍入到 0 再乘 2。
+    - id: B
+      text: 重建值为 0.8
+      is_correct: false
+      misconception: 以为不触到截断边界就不会损失精度，忘了网格内也要舍入。
+    - id: C
+      text: 重建值为 1
+      is_correct: false
+      misconception: 把接近的原数直接舍入，没有先换算到整数编码的尺度。
+    - id: D
+      text: 重建值为 2
+      is_correct: false
+      misconception: 把小的正值向上推到首个正量化档，忽略最近档可以是零。
+  explanation: 绝对值最大的权重映射到整数端点，得到的网格间距是 14 除以 7，也就是 2。先把 0.8 换算成整数坐标 0.4，再找最近的整数 0；反量化时乘回间距，仍得到 0。这是舍入误差，不是超范围截断。
+  tags:
+    - INT4
+    - 对称量化
+
+- id: v4_inf_edge_embodied_deploy
+  domain_id: ai_infra
+  primary_node_id: inf_edge_embodied_deploy
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 用 CUDA Graph 重放策略时输出一直像首帧。采集线程每帧创建同形状的新 GPU 张量，只替换 Python 变量。不重放时正常。怎样保留重放并更新输入？
+  options:
+    - id: A
+      text: 保持张量形状一致，继续替换输入变量
+      is_correct: false
+      misconception: 形状相同不代表地址相同，变量重绑定不会改写捕获的内核参数。
+    - id: B
+      text: 复制到捕获的输入缓冲，完成后重放
+      is_correct: true
+      rationale: 把每帧写到图所引用的固定地址，并用流顺序或事件保证图读取前写入完成。
+    - id: C
+      text: 让新张量所在流同步，再重放旧图
+      is_correct: false
+      misconception: 等待新地址写完不改变旧图仍指向原地址的事实。
+    - id: D
+      text: 复用捕获时的输出缓冲，每帧清零
+      is_correct: false
+      misconception: 清掉旧输出不能让图改用新的输入地址或内容。
+  explanation: 普通图重放会沿用捕获时内核参数里的输入地址，Python 变量改指向不会更新它。让采集值复制到捕获时使用的缓冲，保持其地址和生命周期稳定，再用同一流的顺序或跨流事件确保写完才读，就能处理新帧。
+  tags:
+    - CUDA Graph
+    - 端侧部署
+
+- id: v5_systems_04
+  domain_id: ai_infra
+  primary_node_id: inf_edge_embodied_deploy
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: Skydive 默认档的视觉反应提速 17 倍，OSWorld 2.1 的任务用时却是从约 11 分钟降到 2 分钟。为什么两者不矛盾？
+  options:
+    - id: A
+      text: 整任务计时剔除了应用等待，只看模型步骤
+      is_correct: false
+      misconception: 把桌面任务用时误作模型自身推理时间，忽略应用运行与交互。
+    - id: B
+      text: 视觉反应从语音结束计时，包含了指令转写
+      is_correct: false
+      misconception: 单次反应测试关注看到新画面到做出点击，不以语音结束为起点。
+    - id: C
+      text: 整任务只记录成功与否，没有实际用时
+      is_correct: false
+      misconception: 把成功率当作完整评测，遗漏了官方同时统计的任务用时。
+    - id: D
+      text: 整任务还包含应用等待与多步交互
+      is_correct: true
+      rationale: 从看见变化到点击是一段短链路，完整任务还要完成各步执行并等待界面响应。
+  explanation: 单次反应测看到新信息到按所见点击的速度；任务基准还统计成功率和整个桌面任务的用时。应用加载或渲染仍可能拖慢进度，单步提速不必原样传到全流程，也不能用反应加速比去推算未测应用的任务用时。
+  tags:
+    - Skydive
+    - Meet Skydive
+    - 延迟基准
+  references:
+    - OpenAI《Meet Skydive》· https://openai.com/index/meet-skydive/
+
+- id: v5_systems_08
+  domain_id: ai_infra
+  primary_node_id: inf_flash_attention
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 同一 GPU、同一输入下，哪组实测结果支持原版 FlashAttention 通过反向重算减少显存读写并提速？
+  options:
+    - id: A
+      text: 浮点运算量减少，显存流量不变，耗时下降
+      is_correct: false
+      misconception: 这个现象更支持少算带来的收益，不是重算换访存。
+    - id: B
+      text: 浮点运算量上升，显存流量下降，耗时上升
+      is_correct: false
+      misconception: 说明存在算术与访存的交换，但该配置并未因此提速。
+    - id: C
+      text: 浮点运算量上升，显存流量下降，耗时下降
+      is_correct: true
+      rationale: 额外算术并未抵消减少显存读写带来的时间收益，这与论文中的情形吻合。
+    - id: D
+      text: 浮点运算量不变，显存流量上升，耗时下降
+      is_correct: false
+      misconception: 时延虽然更短，但流量和算术的方向都不支持题中的机制。
+  explanation: 原论文在反向阶段用保留的输出、归一化统计和输入块重算所需中间量，不从高带宽显存读取整张注意力矩阵。因而可能多做浮点运算，但只要省掉的慢内存读写足以覆盖额外计算，持续时间仍然会缩短。
+  tags:
+    - 经典架构
+    - FlashAttention
+    - IO消融
+  references:
+    - "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness §3.1、图2 · https://arxiv.org/html/2205.14135v2"

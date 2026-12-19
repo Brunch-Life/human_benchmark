@@ -1524,3 +1524,219 @@
   tags:
     - 奖励与规划
     - 奖励塑形、探索与 Model-Based RL
+
+- id: v4_rl_mdp_bellman
+  domain_id: rl
+  primary_node_id: rl_mdp_bellman
+  difficulty: 2
+  type: single_choice
+  stem: 固定策略下，从某状态出发有 80% 概率得 1 分并到达价值为 5 的非终止状态，20% 概率得 −4 分并终止。折扣为 0.9，一次 Bellman 备份是多少？
+  options:
+    - id: A
+      text: 备份为 2.8
+      is_correct: false
+      misconception: 对终止奖励扣了两次，终止不应在即时罚分之外再次扣分。
+    - id: B
+      text: 备份为 4.0
+      is_correct: false
+      misconception: 直接使用下一状态价值，没有对它乘上折扣。
+    - id: C
+      text: 备份为 4.4
+      is_correct: false
+      misconception: 只算了继续的那条分支，漏掉终止分支的即时罚分。
+    - id: D
+      text: 备份为 3.6
+      is_correct: true
+      rationale: 按概率加权继续分支的 5.5 分与终止分支的 −4 分。
+  explanation: 固定策略的备份是即时奖励加折扣后续价值的期望。继续时先算一加上零点九乘五，再乘零点八；终止时没有后续价值，但负四分的即时奖励仍乘零点二计入。两项合计为三点六，折扣不作用于这一步刚收到的奖励。
+  tags:
+    - 终止分支备份
+
+- id: v4_rl_offpolicy_triad
+  domain_id: rl
+  primary_node_id: rl_offpolicy_triad
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 用固定日志做重要性加权评估。在一个会到达的状态，历史策略选择上抬的概率为零，而新策略有时会上抬。没有模型或新数据，简单重要性加权有什么限制？
+  options:
+    - id: A
+      text: 无法估出新策略上抬分支的回报
+      is_correct: true
+      rationale: 行为策略对目标动作没有支持，日志没有该分支的后续结果。
+    - id: B
+      text: 只要把权重归一化即可恢复该分支
+      is_correct: false
+      misconception: 归一化只改变已有样本的相对权重，不能补上不存在的分支。
+    - id: C
+      text: 只要给分母加小常数即可无偏恢复
+      is_correct: false
+      misconception: 平滑比率不能创造上抬记录，还改变了已记录动作的权重。
+    - id: D
+      text: 用更多同一历史策略日志就能补足
+      is_correct: false
+      misconception: 该动作的采样概率为零，继续由同一分布采样也不会遇到。
+  explanation: 重要性加权能在已有支持上重新分配样本权重，要求目标策略会做的动作在行为数据里有非零概率。这里上抬从未被该行为策略采样，缺的是反事实后果，不只是估计方差过大。增加相同分布的日志或处理权重都不能补出这个分支。
+  tags:
+    - 异策略支持
+
+- id: v4_rl_value_dqn
+  domain_id: rl
+  primary_node_id: rl_value_dqn
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 离散动作 DQN 部署时已屏蔽靠边时非法的右移动作；训练时下一状态仍对全部动作取最大 Q。右移的高 Q 值不断抬高靠边前的估值。应改哪里？
+  options:
+    - id: A
+      text: 只在收集经验时屏蔽非法动作
+      is_correct: false
+      misconception: 采样保护不能阻止备份过程挑中未执行过的非法动作。
+    - id: B
+      text: 只在评估时把非法动作的 Q 设为低值
+      is_correct: false
+      misconception: 部署已经做了类似的屏蔽，估值偏高来自训练目标。
+    - id: C
+      text: 备份最大 Q 时屏蔽非法动作
+      is_correct: true
+      rationale: 应先确定下一状态可行的动作集合，再在其中最大化。
+    - id: D
+      text: 把进入靠边状态的转移都标为终止
+      is_correct: false
+      misconception: 靠边仍有可行动作，不应因此删除合法的后续回报。
+  explanation: Bellman 最大化只能对当前状态实际可选的动作进行。部署时屏蔽右移保护了行为选择，但训练目标仍可能引用该非法动作的高估值，并把它传给靠边前的状态。备份应使用下一状态对应的合法动作掩码。
+  tags:
+    - DQN 合法动作掩码
+
+- id: v4_rl_pg_gae
+  domain_id: rl
+  primary_node_id: rl_pg_gae
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 策略梯度实现从样本回报中扣去准确的 Q(s,a)，当作基线，而且停止基线梯度。不加校正项，忽略采样误差，原本非零的期望策略梯度会怎样？
+  options:
+    - id: A
+      text: 期望梯度保持不变，只是方差变小
+      is_correct: false
+      misconception: 减去基线不改期望需要额外条件，停止求导不能让它与动作无关。
+    - id: B
+      text: 样本梯度可能波动，期望梯度为零
+      is_correct: true
+      rationale: 给定状态和动作后，回报减去准确动作价值的条件均值为零。
+    - id: C
+      text: 期望梯度变为原方向的相反数
+      is_correct: false
+      misconception: 用准确动作价值相减消去的是条件均值，未额外产生负均值。
+    - id: D
+      text: 只有最常执行动作的梯度被消除
+      is_correct: false
+      misconception: 准确动作价值为每个给定状态动作对消去回报的条件平均。
+  explanation: 停梯度只是不对基线本身求导，不会使它失去动作依赖。对给定状态和采样动作，真实动作价值就是样本回报的条件均值，减完后条件均值为零，再乘该动作的对数概率梯度仍为零。通常改用与所采动作无关的基线。
+  tags:
+    - 动作依赖基线
+
+- id: v4_rl_trpo_ppo
+  domain_id: rl
+  primary_node_id: rl_trpo_ppo
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: PPO 某观测上的样本优势为正，概率比已越过裁剪上界，其他观测仍有可更新样本。只考虑裁剪代理目标，下一轮更新还可能让这个比率更高吗？
+  options:
+    - id: A
+      text: 不能，优化器会把比率投影回区间
+      is_correct: false
+      misconception: PPO 裁剪代理项，不对实际参数或样本比率做投影。
+    - id: B
+      text: 能，该样本的正优势仍直接推高比率
+      is_correct: false
+      misconception: 它在上界外选择常数裁剪分支，不能直接再推高比率。
+    - id: C
+      text: 能，其他样本可能经共享参数改变它
+      is_correct: true
+      rationale: 该样本虽停止直接推动比率，更新后的模型仍会改变它的概率。
+    - id: D
+      text: 不能，该样本权重变为零并冻结相关参数
+      is_correct: false
+      misconception: 代理项局部斜率为零不等于冻结共享参数。
+  explanation: 正优势样本超过上界后，裁剪代理项在比率升高方向上变平，因此没有继续直接奖励该样本的概率增长。但是更新仍会用到其他样本的梯度，它们可能修改同一组参数并间接改变这个比率。裁剪并不是对所有比率的硬约束。
+  tags:
+    - PPO比率越界
+
+- id: v4_rl_continuous_sac_td3
+  domain_id: rl
+  primary_node_id: rl_continuous_sac_td3
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: TD3 的实现把平滑噪声加在回放记录的当前动作上，再用原来的奖励和下一状态回归。若要保持真实转移配对，同时恢复目标策略平滑，噪声应加在哪？
+  options:
+    - id: A
+      text: 继续加在回放当前动作，但同步缩小噪声
+      is_correct: false
+      misconception: 只要改动已执行的动作，原奖励和下一状态便不再严格对应。
+    - id: B
+      text: 加在目标网络算出的两个 Q 值上
+      is_correct: false
+      misconception: 在标量价值上加噪不是对邻近动作的价值做平滑。
+    - id: C
+      text: 加在行为策略采集当前转移的动作上
+      is_correct: false
+      misconception: 这是探索噪声的用法，不是估计 Bellman 目标的平滑。
+    - id: D
+      text: 加在目标策略输出的下一状态动作上
+      is_correct: true
+      rationale: 将带扰动且裁到合法范围的下一动作送入目标价值网络。
+  explanation: 回放中记录的当前动作已经在环境执行，所得奖励和下一状态不能与事后改动的动作重新配对。TD3 目标平滑发生在自举端：在下一状态用目标策略出动作，加入适度扰动并限幅后，才由目标价值网络评估。
+  tags:
+    - TD3目标策略平滑
+
+- id: v4_rl_offline_cql_iql
+  domain_id: rl
+  primary_node_id: rl_offline_cql_iql
+  difficulty: 2
+  type: single_choice
+  stem: IQL 的策略更新按 exp(A) 给数据动作加权。对同一观测，两个样本的优势分别为 ln(3) 和 0，不做权重裁剪，两条对数似然项的系数之比是多少？
+  options:
+    - id: A
+      text: 第一条与第二条为 3 比 1
+      is_correct: true
+      rationale: 两条的指数权重分别是三和一。
+    - id: B
+      text: 第一条与第二条为 1 比 1
+      is_correct: false
+      misconception: 相同观测不代表相同优势，零优势的样本也有单位权重。
+    - id: C
+      text: 第一条与第二条为 4 比 1
+      is_correct: false
+      misconception: 误给第一条多加了一个单位权重，指数公式没有这个偏置。
+    - id: D
+      text: 第一条与第二条为 9 比 1
+      is_correct: false
+      misconception: 等价于给定优势乘了二再取指数，题中没有这么缩放。
+  explanation: 策略更新中的优势权重乘在每条数据动作的对数似然上。自然对数三经指数函数变回三，而零的指数为一，所以第一条样本的系数是第二条的三倍。这表示更强的模仿权重，不是说两个动作最终执行的概率必为三比一。
+  tags:
+    - IQL优势加权
+
+- id: v4_rl_reward_exploration_mbrl
+  domain_id: rl
+  primary_node_id: rl_reward_exploration_mbrl
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 两条同起点的成功轨迹耗时不同，抵达终态就停止计分。折扣 0<γ<1，加入 γΦ(s′)−Φ(s)。怎样设置能保证原回报排序不变？
+  options:
+    - id: A
+      text: 将各成功终态的势都设为同一非零值
+      is_correct: false
+      misconception: 同一非零终态势乘不同折扣幂后，仍会给较快和较慢轨迹不同修正。
+    - id: B
+      text: 将各终止状态的势都设为零
+      is_correct: true
+      rationale: 截断后的塑形修正只剩起点常数，不会改变同初态下的排序。
+    - id: C
+      text: 只把 episode 初始状态的势设为零
+      is_correct: false
+      misconception: 删掉起点常数仍留下与终态势和步数有关的残项。
+    - id: D
+      text: 按各终态的平均完成时间缩放终态势
+      is_correct: false
+      misconception: 平均时间不能消除单条轨迹的终止时间差，仍会留排序偏差。
+  explanation: 将塑形项按步折扣相加，中间势会两两抵消，最终留下负的起点势和按完成步数折扣的终态势。由于任务不再累加终止后的奖励，终态势不会自动抵消。将所有终态势设为零后，同一起点的轨迹只得到相同常数修正。
+  tags:
+    - 终止势函数边界

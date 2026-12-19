@@ -12,6 +12,7 @@ import type {
   QuestionBankBundle,
   QuestionItem,
   RungOutcome,
+  PaperTopic,
   ScoreResult,
   UserProfile,
 } from '../types/benchmark';
@@ -492,6 +493,31 @@ export function buildMilestoneSnapshot(
     quadrants: getOverallQuadrantCounts(profile.nodeStates),
     domainMastery,
   };
+}
+
+export function selectTopicQuestions(bundle: QuestionBankBundle, topic: PaperTopic): string[] {
+  return bundle.questions
+    .filter(q => q.tags?.[0] === topic)
+    .sort((a, b) => a.difficulty - b.difficulty || a.id.localeCompare(b.id))
+    .map(q => q.id);
+}
+
+// A retest samples one question per level, preferring unseen or least recently used variants.
+export function selectNodeRetest(
+  bundle: QuestionBankBundle, nodeId: string, profile: Pick<UserProfile, 'history' | 'cookieStats'>
+): string[] {
+  const lastSeen = new Map<string, number>();
+  for (const id of profile.cookieStats?.answeredQuestionIds ?? []) lastSeen.set(id, 0);
+  profile.history.forEach((h, i) => lastSeen.set(h.questionId, i + 1));
+  const byLevel = new Map<number, string>();
+  for (const q of bundle.questions) {
+    if (q.primary_node_id !== nodeId) continue;
+    const old = byLevel.get(q.difficulty);
+    if (!old || (lastSeen.get(q.id) ?? -1) < (lastSeen.get(old) ?? -1)) {
+      byLevel.set(q.difficulty, q.id);
+    }
+  }
+  return [...byLevel.entries()].sort(([a], [b]) => a - b).map(([, id]) => id);
 }
 
 export interface AdaptiveSelectionInput {

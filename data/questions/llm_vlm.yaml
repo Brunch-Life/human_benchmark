@@ -1454,3 +1454,415 @@
   tags:
     - 多模态与智能体
     - VLM 跨模态融合与多步 Agent 误差控制
+
+- id: v4_llm_attention_variants
+  domain_id: llm_vlm
+  primary_node_id: llm_attention_variants
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: GQA 原本只在调用注意力核前临时展开 KV。重构后，KV 在写入持久缓存前就扩到了查询头数，输出仍一致。哪项开销随历史长度增加得更快？
+  options:
+    - id: A
+      text: 持久存放的键值缓存
+      is_correct: true
+      rationale: 每个历史位置存下了按查询头复制的 K/V，而不再只存共享头。
+    - id: B
+      text: 查询投影权重的存储
+      is_correct: false
+      misconception: 把运行时复制的 K/V 当成了新增的查询投影参数。
+    - id: C
+      text: 位置旋转频率表的存储
+      is_correct: false
+      misconception: 把共享头的复制误作位置数量或旋转频率数量增加。
+    - id: D
+      text: 注意力输出张量的存储
+      is_correct: false
+      misconception: 混淆了头多了几份持久 KV 副本与查询输出多了几个位置。
+  explanation: 原实现跨步只保存共享的 K/V 头，需要时再把它们展开给同组的查询头。把展开移到写缓存之前，每个历史位置都会持久保留重复副本。各查询头仍然读到原来那组值，所以算出的输出可以相同，缓存却更大。
+  tags:
+    - GQA
+    - KV缓存
+
+- id: v4_llm_rope_context
+  domain_id: llm_vlm
+  primary_node_id: llm_rope_context
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 解码器超过长度阈值时会切换 RoPE 频率，KV 缓存里的旧键不会重算。切换后，怎样检验异常是否来自同一次注意力混用了两套旋转？
+  options:
+    - id: A
+      text: 固定旧缓存，改用更短的输出预算
+      is_correct: false
+      misconception: 缩短后续生成不能统一当前查询和旧键的旋转规则。
+    - id: B
+      text: 固定切换后频率，从头重算同一前缀
+      is_correct: true
+      rationale: 使用新频率重建旧键及相关隐藏状态，令对照中的查询和历史键采用同一规则。
+    - id: C
+      text: 保留旧缓存，把查询头拆成更多组
+      is_correct: false
+      misconception: 改变查询的分组方式不会修正缓存键的旋转规则。
+    - id: D
+      text: 保留旧缓存，整体平移当前查询和后续位置
+      is_correct: false
+      misconception: 只平移新位置并不能让已旋转的旧键恢复同一套相对相位。
+  explanation: 问题不只是位置编号变大，而是旧键按旧频率旋转，新查询却按新频率旋转。以相同输入前缀和位置编号、固定新频率重建缓存，再比较同一位置的输出，可区分频率切换留下的缓存不一致与新频率本身的效果。
+  tags:
+    - RoPE
+    - 长上下文
+    - 缓存一致性
+
+- id: v4_llm_moe_routing
+  domain_id: llm_vlm
+  primary_node_id: llm_moe_routing
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 一个 top-1 MoE 不丢 token，各专家负载接近。你想查路由器把特定 token 分给特定专家是否真的有用，而不只是把流量分得均匀。哪组对照最合适？
+  options:
+    - id: A
+      text: 等量加大所有专家容量，再比较任务效果
+      is_correct: false
+      misconception: 没有截断时扩大容量不改变 token 与专家的匹配关系。
+    - id: B
+      text: 整体打乱输入样本顺序，再跑原始路由
+      is_correct: false
+      misconception: 打乱外部顺序不等于取消路由器对每个 token 的定向匹配。
+    - id: C
+      text: 保留专家计数，洗牌 token 去向
+      is_correct: true
+      rationale: 固定模型和每个 token 的门控权重，只打乱专家配对并保留各专家负载。
+    - id: D
+      text: 只给原本最热门的专家多分一批 token
+      is_correct: false
+      misconception: 额外集中路由同时改变了专家负载和 token 匹配，无法分离两者。
+  explanation: 把首选专家的分配结果当作名单来洗牌，让每个专家仍收到同样多的 token；同时固定模型和每个 token 的门控权重。若任务指标稳定下降，就说明原来按内容配对有用，而不能单凭负载均匀推出路由有效。
+  tags:
+    - MoE
+    - 路由消融
+
+- id: v4_llm_pretrain_scaling
+  domain_id: llm_vlm
+  primary_node_id: llm_pretrain_scaling
+  difficulty: 3
+  type: single_choice
+  stem: 同一段 400 字节的文本，甲分出 150 个 token，每 token 平均负对数似然 2.4 nat；乙分出 110 个，均值 2.8 nat。每字节损失各是多少？
+  options:
+    - id: A
+      text: 甲更低：甲 2.40，乙 2.80
+      is_correct: false
+      misconception: 直接比较每 token 均值，忽略了分词器切分粒度不同。
+    - id: B
+      text: 甲更低：甲 0.66，乙 1.05
+      is_correct: false
+      misconception: 换算总损失时把两个分词器各自产生的 token 数用反了。
+    - id: C
+      text: 乙更低：甲 0.90，乙 0.70
+      is_correct: false
+      misconception: 乙的换算把实际 110 个计分 token 近似成了 100 个。
+    - id: D
+      text: 乙更低：甲 0.90，乙 0.77
+      is_correct: true
+      rationale: 先分别乘各自的 token 数，得到 360 和 308 nat，再同除以 400 字节。
+  explanation: 每 token 损失的分母受分词粒度影响，不能直接比较。把均值乘以各自计分的 token 数，甲整段是 360 nat，乙是 308 nat；再同除以原文本的 400 字节，乙的单位字节损失更低。
+  tags:
+    - Tokenizer
+    - 预训练评估
+
+- id: v4_llm_sft_mechanics
+  domain_id: llm_vlm
+  primary_node_id: llm_sft_mechanics
+  difficulty: 2
+  type: single_choice
+  stem: 因果 LM 内部用位置 t 的 logits 预测 t+1 的标签，忽略值为 −100。输入 [提示, 回答, 结束] 各占一个 token。要屏蔽提示、监督回答和结束，标签应怎样放？
+  options:
+    - id: A
+      text: "[−100, 回答, 结束]"
+      is_correct: true
+      rationale: 回答和结束的标签留在它们的原位置，损失函数内部会把它们分别对齐到前一个位置的 logits。
+    - id: B
+      text: "[回答, 结束, −100]"
+      is_correct: false
+      misconception: 手动移位后又被损失函数移位一次，回答标签落到不计分的首位。
+    - id: C
+      text: "[提示, 回答, −100]"
+      is_correct: false
+      misconception: 把末位没有对应下一标签误作末位结束标签不该参与监督。
+    - id: D
+      text: "[−100, −100, 结束]"
+      is_correct: false
+      misconception: 以为提示位置的输出不能计分，于是误屏蔽了首个回答标签。
+  explanation: 标签数组按输入位置对齐，不要预先移动。首个回答的标签在第二位，由提示位置的 logits 预测；末位结束标签由回答位置的 logits 预测。屏蔽提示标签只是不要求模型预测提示词，不会把提示移出上下文。
+  tags:
+    - SFT
+    - 标签对齐
+
+- id: v4_llm_rlhf_ppo_dpo
+  domain_id: llm_vlm
+  primary_node_id: llm_rlhf_ppo_dpo
+  difficulty: 3
+  type: single_choice
+  stem: 两组 DPO 样本在策略模型里的偏好差都是 2，在参考模型里分别是 3 和 1。偏好差指胜答减负答的对数概率差。用同一个正 β，哪组损失更大？
+  options:
+    - id: A
+      text: 第二组，策略比参考更偏向胜答
+      is_correct: false
+      misconception: 把策略相对参考提升胜答偏好理解成会受到更大的惩罚。
+    - id: B
+      text: 第一组，策略还不如参考偏向胜答
+      is_correct: true
+      rationale: 策略差减参考差分别是 −1 和 1，乘正 β 后第一组的负对数 sigmoid 更大。
+    - id: C
+      text: 两组相同，策略模型的偏好差一样
+      is_correct: false
+      misconception: 只比较策略模型内部的差值，漏掉了不同的参考差值。
+    - id: D
+      text: 取决于 β，改动它可能颠倒两组损失
+      is_correct: false
+      misconception: 正 β 会改变差距的尺度，但不会颠倒输入或损失的排序。
+  explanation: DPO 比较的是策略偏好相对参考偏好提高了多少，而不是只看策略有没有给胜答更高概率。第一组校正后是 −1，第二组是 1。乘同一个正 β 保持排序，而负对数 sigmoid 随输入增大而减小。
+  tags:
+    - DPO
+    - 参考模型
+
+- id: v4_llm_grpo_rlvr
+  domain_id: llm_vlm
+  primary_node_id: llm_grpo_rlvr
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 整数排序的验证器只检查非降序和长度，重复输出最小值也拿满分。再加哪项检查，才能保证输出对任意输入都是正确的排序？
+  options:
+    - id: A
+      text: 检查输入和输出的整数总和相同
+      is_correct: false
+      misconception: 总和相同也可能替换掉多个值，例如把一和三都换成二。
+    - id: B
+      text: 检查输出首尾等于输入极值
+      is_correct: false
+      misconception: 两端的极值正确仍允许漏掉中间值或改变它们的次数。
+    - id: C
+      text: 对比输入和输出的整数频次表
+      is_correct: true
+      rationale: 频次表相同保证输出是输入的排列，再结合非降序即可验证排序。
+    - id: D
+      text: 检查输入和输出含有相同的取值种类
+      is_correct: false
+      misconception: 种类和长度相同仍可改变各整数的重复次数。
+  explanation: 排序需要满足两个条件：顺序正确，且元素内容不变。按值比较输入与输出的频次，能拦住替换值或改动重复次数的答案；有了这项检查，再加上原本的非降序检查，奖励才能区分真正排序和只输出整齐序列。
+  tags:
+    - RLVR
+    - 奖励验证器
+
+- id: v4_llm_vlm_agents
+  domain_id: llm_vlm
+  primary_node_id: llm_vlm_agents
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 桌面机器人先用 VLM 把图像转成物体状态，再让规划器选动作。相似零件混放时失败增多。想检验感知误差是否拖累规划，优先做哪种对照？
+  options:
+    - id: A
+      text: 固定视觉输出，让人替规划器选动作
+      is_correct: false
+      misconception: 这测的是替换规划器的效果，并没有隔离感知状态的作用。
+    - id: B
+      text: 同时提高清晰度和规划次数，再测成功率
+      is_correct: false
+      misconception: 同时改变两个模块，成功率提高也不能归因到感知。
+    - id: C
+      text: 把相似物体分开放，再运行原系统
+      is_correct: false
+      misconception: 移动物体同时改变视觉难度和规划所面对的实际任务。
+    - id: D
+      text: 给原规划器输入同格式的真值状态
+      is_correct: true
+      rationale: 同场景、同规划器，只替换进入规划接口的物体状态，就能测试其准确性带来的收益。
+  explanation: 在相同初始场景和指令下，一个版本用视觉估计状态，另一个版本在每次规划时用同格式的真值状态，规划和执行模块不变。若成功率回升，说明当前感知状态的误差有实际影响；这不等于排除了规划器自身的问题。
+  tags:
+    - VLM
+    - 规划
+    - 因果对照
+
+- id: v5_systems_01
+  domain_id: llm_vlm
+  primary_node_id: llm_vlm_agents
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 请 Skydive 等弹窗出现后点绿色按钮。弹窗出现的时刻和绿色按钮的位置每次随机。哪项观测最能表明操作依赖新画面？
+  options:
+    - id: A
+      text: 弹窗出现后，点击跟随绿色按钮的位置
+      is_correct: true
+      rationale: 弹窗出现的时间和按钮位置都随机，点击仍能跟随目标，说明动作利用了新画面。
+    - id: B
+      text: 弹窗出现前，光标已移到常用按钮附近
+      is_correct: false
+      misconception: 提前定位可能只依赖历史布局，不能证明读到了本轮弹窗。
+    - id: C
+      text: 弹窗出现后，光标仍维持相同移动速度
+      is_correct: false
+      misconception: 移动速度不表明点击选择是否受到新画面内容的影响。
+    - id: D
+      text: 同一类弹窗的总操作时间明显缩短
+      is_correct: false
+      misconception: 总时间缩短也可能来自更快的点击或渲染，不足以验证依赖了新画面。
+  explanation: 官方说明 Skydive 在动作执行期间也能持续获得桌面视频。测试时让下一步的正确目标取决于当轮随机出现的新信息，观察点击是否随之变化，才能把视觉反馈和预定操作区分开；仅看它动得快不够。
+  tags:
+    - Skydive
+    - Meet Skydive
+    - 视觉闭环
+  references:
+    - OpenAI《Meet Skydive》· https://openai.com/index/meet-skydive/
+
+- id: v5_systems_02
+  domain_id: llm_vlm
+  primary_node_id: llm_vlm_agents
+  difficulty: 2
+  type: single_choice
+  stem: 你让 Skydive 打开画布，接着口述尺寸。尺寸还没说完，画布就打开了。按官方说明，语音怎样进入模型？
+  options:
+    - id: A
+      text: 语音边转写，边以纯文本序列送给模型
+      is_correct: false
+      misconception: 把常见的流式转写管线等同于官方所说的音频 token 输入。
+    - id: B
+      text: 语音分段生成意图标签，再把标签送给模型
+      is_correct: false
+      misconception: 把音频的流式编码误解成了先做固定意图分类再传标签。
+    - id: C
+      text: 语音以音频 token 的流直接进入模型
+      is_correct: true
+      rationale: 官方描述的是音频 token 流，而不是接口上只接收独立转写后的纯文本。
+    - id: D
+      text: 语音整句录完后，再编码送入模型
+      is_correct: false
+      misconception: 把动作必须等完整音频提交当成了公布的输入模式。
+  explanation: 官方说明用户说话时，语音以音频 token 流直接进入模型；交互可以在整段指令尚未结束时开始处理已经说清楚的步骤。这描述的是输入方式与产品行为，并不说明内部编码器结构，也不保证任意指令都会提前执行。
+  tags:
+    - Skydive
+    - Meet Skydive
+    - 音频流
+  references:
+    - OpenAI《Meet Skydive》· https://openai.com/index/meet-skydive/
+
+- id: v5_systems_03
+  domain_id: llm_vlm
+  primary_node_id: llm_vlm_agents
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: Skydive 正在移动光标，用户把鼠标往反方向拖。要区分“随时能接管”和“只能等动作结束后接管”，该观察什么？
+  options:
+    - id: A
+      text: 代理完成移动后，用户能否发出新指令
+      is_correct: false
+      misconception: 等待代理动作完成后才输入无法区分两种接管策略。
+    - id: B
+      text: 动作尚未结束时，光标是否按用户输入变向
+      is_correct: true
+      rationale: 在输入冲突尚存在的时间窗观察谁控制光标，直接检验用户优先。
+    - id: C
+      text: 代理停止移动后，屏幕是否绘出反馈标注
+      is_correct: false
+      misconception: 反馈标注只说明界面能显示信息，不证明用户输入取得优先权。
+    - id: D
+      text: 两次指令之间，代理的平均光标速度是否下降
+      is_correct: false
+      misconception: 变慢可以由速度设置造成，并不说明执行中的动作能被覆盖。
+  explanation: 官方说明用户输入优先于代理输入，移动鼠标即可接管。测试的关键是让用户输入发生在一段可观测的代理动作执行期间，再看当前动作是否让位，而不是等代理停下再尝试；两种方案在空闲时都可能接受输入。
+  tags:
+    - Skydive
+    - Meet Skydive
+    - 用户接管
+  references:
+    - OpenAI《Meet Skydive》· https://openai.com/index/meet-skydive/
+
+- id: v5_systems_05
+  domain_id: llm_vlm
+  primary_node_id: llm_attention_variants
+  difficulty: 2
+  type: single_choice
+  stem: 原版 Transformer 翻译时，源句编码不变，换一个目标前缀。同一层交叉注意力中的哪些投影可以复用？
+  options:
+    - id: A
+      text: 解码器侧的查询与键
+      is_correct: false
+      misconception: 把交叉注意力当成解码器自注意力，并忽略目标前缀变了。
+    - id: B
+      text: 编码器侧的查询与值
+      is_correct: false
+      misconception: 误把编码器输出投影成该子层的查询；查询实际来自解码器。
+    - id: C
+      text: 解码器侧的键与值
+      is_correct: false
+      misconception: 把解码器历史的自注意力键值和跨层读取的源句键值混为一谈。
+    - id: D
+      text: 编码器侧的键与值
+      is_correct: true
+      rationale: 同一层的交叉注意力用固定编码器输出生成键和值，查询由各自目标前缀产生。
+  explanation: 原版 Transformer 将解码器的当前表示投影成查询，把源句的编码器输出投影成键和值。源句表示和投影参数固定时，同一层的源侧键值不变，适合跨目标前缀复用；查询和注意力权重则会随目标前缀改变。
+  tags:
+    - 经典架构
+    - Attention Is All You Need
+    - 交叉注意力
+  references:
+    - Attention Is All You Need §3.2.3 · https://arxiv.org/html/1706.03762v7
+
+- id: v5_systems_06
+  domain_id: llm_vlm
+  primary_node_id: llm_vlm_agents
+  difficulty: 3
+  type: single_choice
+  stem: 按原版 CLIP 损失训练，批内两张图配有完全相同的文本，文本向量也相同。图到文 softmax 中，一张图在自己正例列上的概率有何限制？
+  options:
+    - id: A
+      text: 至多一半，另一同文列分数相同
+      is_correct: true
+      rationale: 两列分数相同、各占同样概率，共用一个行内归一化分母。
+    - id: B
+      text: 可以接近一，因为损失会合并同文列
+      is_correct: false
+      misconception: 把批内按配对索引定义的单个正类误认为会按文本去重。
+    - id: C
+      text: 恰好一半，其他文本列不会参与归一
+      is_correct: false
+      misconception: 重复的两列等分彼此份额，但其他文本也可能分走概率。
+    - id: D
+      text: 可以接近一，因为温度会分开同分列
+      is_correct: false
+      misconception: 温度会统一缩放整行相似度，不能把相同的两列分出高低。
+  explanation: 原始目标按批内图文索引标出正对，不按文本内容合并列。同文列的相似度相同，在同一行归一化后概率也相同；它们加起来不超过一，因此目标列不超过一半。若其他列还分走概率，目标列会更低。
+  tags:
+    - 经典架构
+    - CLIP
+    - 对比学习
+  references:
+    - Learning Transferable Visual Models From Natural Language Supervision §2.3、图3 · https://arxiv.org/html/2103.00020v1
+
+- id: v5_systems_07
+  domain_id: llm_vlm
+  primary_node_id: llm_sft_mechanics
+  difficulty: 2
+  type: single_choice
+  stem: 初版 LLaVA 完成第一阶段图文对齐后，进入视觉指令微调。按原论文，第二阶段更新哪些模块？
+  options:
+    - id: A
+      text: 继续只更新视觉到语言的投影层
+      is_correct: false
+      misconception: 把第一阶段只训练投影的规则误用到了第二阶段。
+    - id: B
+      text: 继续更新投影层，并更新语言模型
+      is_correct: true
+      rationale: 第二阶段在视觉编码器保持冻结的前提下联合训练投影和语言模型。
+    - id: C
+      text: 继续更新投影层，并更新视觉编码器
+      is_correct: false
+      misconception: 错把需要解冻的语言模型换成了原文保持冻结的视觉编码器。
+    - id: D
+      text: 冻结已经对齐的投影层，改训语言模型
+      is_correct: false
+      misconception: 第一阶段完成对齐不意味着第二阶段要锁定投影层。
+  explanation: 原论文第一阶段把视觉编码器和语言模型都冻结，只学习把视觉特征映到语言嵌入空间的投影。第二阶段改用视觉指令数据，仍冻结视觉编码器，但让投影和语言模型一起适应问答，不是把所有骨干都解冻。
+  tags:
+    - 经典架构
+    - LLaVA
+    - 视觉指令微调
+  references:
+    - Visual Instruction Tuning §4.2 · https://arxiv.org/html/2304.08485v2

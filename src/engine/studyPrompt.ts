@@ -63,7 +63,9 @@ export function buildNodeStudyPrompt(
   const nodeQs = bundle.questions
     .filter((q) => q.primary_node_id === node.id)
     .sort((a, b) => a.difficulty - b.difficulty);
-  const rungLines = nodeQs.map((q) => {
+  const rungLines = nodeQs.filter((q, i) =>
+    i === 0 || q.difficulty !== nodeQs[i-1].difficulty
+  ).map((q) => {
     const res = state.rungResults?.[q.difficulty];
     const badge = res ? RUNG_LABEL[res] : '未测';
     return `  - ${DIFFICULTY_LABELS[q.difficulty] ?? `L${q.difficulty}`}：${badge}`;
