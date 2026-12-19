@@ -28,7 +28,7 @@ type CompactNodeTuple = [
   number, // 7: maxVerifiedDifficulty
   number, // 8: minFailedDifficulty (0 means null)
   number, // 9: luckyHitFlag (0 | 1)
-  string, // 10: rungStr4 ('p' | 's' | 'f' | '.' for L1..L4)
+  string, // 10: one character per level, L1..L4
 ];
 
 interface CompactCookiePayload {
@@ -69,18 +69,28 @@ function base64UrlToUtf8(b64url: string): string {
 }
 
 function getSortedQuestionIds(bundle: QuestionBankBundle): string[] {
-  return bundle.questions.map((q) => q.id).sort((a, b) => a.localeCompare(b));
+  // v2 stores answers by bit index. Keep its 192 IDs first, then append new sets.
+  const generation = (id: string) => Number(/^v(\d+)_/.exec(id)?.[1] ?? 2);
+  return bundle.questions.map(q => q.id).sort((a, b) =>
+    generation(a) - generation(b) || a.localeCompare(b)
+  );
 }
 
 function getSortedNodes(bundle: QuestionBankBundle) {
   return [...bundle.ontology.nodes].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+const RUNG_CODE: Record<RungOutcome, string> = {
+  pass: 'p', shaky: 's', fail: 'f', unsure: 'u', guess: 'g',
+  partial: 'm', mistake: 'x', skipped: 'k',
+};
+const CODE_RUNG = Object.fromEntries(Object.entries(RUNG_CODE).map(([k, v]) => [v, k as RungOutcome]));
+
 function encodeRungStr(rungResults?: Record<number, RungOutcome>): string {
   let out = '';
   for (let d = 1; d <= 4; d++) {
     const r = rungResults?.[d];
-    out += r === 'pass' ? 'p' : r === 'shaky' ? 's' : r === 'fail' ? 'f' : '.';
+    out += r ? RUNG_CODE[r] : '.';
   }
   return out;
 }
@@ -89,9 +99,7 @@ function decodeRungStr(str: string): Record<number, RungOutcome> {
   const res: Record<number, RungOutcome> = {};
   for (let d = 1; d <= 4; d++) {
     const ch = str?.[d - 1];
-    if (ch === 'p') res[d] = 'pass';
-    else if (ch === 's') res[d] = 'shaky';
-    else if (ch === 'f') res[d] = 'fail';
+    if (CODE_RUNG[ch]) res[d] = CODE_RUNG[ch];
   }
   return res;
 }

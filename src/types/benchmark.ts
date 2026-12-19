@@ -31,7 +31,13 @@ export type NodeQuadrant =
   | 'blind_spot'
   | 'unexplored';
 
-export type RungOutcome = 'pass' | 'shaky' | 'fail';
+export type RungOutcome = 'pass' | 'unsure' | 'guess' | 'partial' | 'mistake' | 'fail' | 'skipped' | 'shaky';
+
+// 'shaky' is the legacy aggregate; never infer a guess from an old summary.
+export const RUNG_LABEL: Record<RungOutcome, string> = {
+  pass: '通过', unsure: '答对但不确定', guess: '猜对', partial: '漏选',
+  mistake: '有把握但答错', fail: '未通过', skipped: '跳过', shaky: '待复核',
+};
 
 export type CritiqueTag =
   | 'too_easy'
@@ -183,6 +189,9 @@ export interface LLMConfig {
   model: string;
 }
 
+export const PAPER_TOPICS = ['RUA', 'Skydive', '经典架构'] as const;
+export type PaperTopic = typeof PAPER_TOPICS[number];
+
 export type ExamMode = 'adaptive_panorama' | 'targeted_deep_dive' | 'fixed_seed';
 
 export type FeedbackTiming = 'instant' | 'deferred';
@@ -198,7 +207,8 @@ export interface ActiveSession {
   selectedQuadrants?: NodeQuadrant[];
   focusNodeIds?: string[];
   allowRepeat?: boolean;
-  orderedQuestionIds?: string[]; // Used by fixed_seed mode
+  topic?: PaperTopic;
+  orderedQuestionIds?: string[]; // Seeded tests, topic sets and four-level retests
   answeredQuestionIds: string[];
   currentQuestionId: string | null;
   currentReasonTag: string;
@@ -313,7 +323,7 @@ export const DIFFICULTY_LABELS: Record<number, string> = {
   1: 'L1 入门直觉',
   2: 'L2 基础实战',
   3: 'L3 进阶机理',
-  4: 'L4 博士深水区',
+  4: 'L4 综合应用',
   5: 'L5 前沿探顶',
 };
 
@@ -331,30 +341,30 @@ export const QUADRANT_META: Record<
   { label: string; shortLabel: string; description: string; badgeClass: string; color: string }
 > = {
   mastered: {
-    label: '扎实掌握区',
-    shortLabel: '扎实掌握',
-    description: '高确定度实测命中，或被高阶题稳定印证的先修基础',
+    label: '已通过',
+    shortLabel: '已通过',
+    description: '已测各档均有把握地答对，四档通过才算全阶掌握',
     badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     color: '#059669',
   },
   shaky: {
-    label: '疑似蒙对 / 概念模糊区',
-    shortLabel: '模糊/疑似蒙对',
-    description: '低置信命中、多选部分命中或不同难度表现不一致，建议二次核验',
+    label: '待复核',
+    shortLabel: '待复核',
+    description: '答对但没把握、漏选，或不同难度表现不一致',
     badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
     color: '#d97706',
   },
   blind_spot: {
-    label: '明确盲区 / 高危误区',
-    shortLabel: '明确盲区',
-    description: '低置信失分、诚实跳过或出现高置信认知误区，优先查漏补缺',
+    label: '待补习',
+    shortLabel: '待补习',
+    description: '已有答错或跳过的题，还没有通过的难度',
     badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
     color: '#e11d48',
   },
   unexplored: {
-    label: '尚未探测区',
-    shortLabel: '尚未探测',
-    description: '尚未直接作答且先修/后继传递证据不足，可在后续专项中补齐',
+    label: '未测',
+    shortLabel: '未测',
+    description: '还没直接作答，关联考点只影响能力估计',
     badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
     color: '#64748b',
   },
@@ -364,11 +374,11 @@ export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   single_choice: '单选辨析',
   multi_choice: '多选全检',
   code_debug: '代码找 Bug',
-  scenario_diagnosis: '实验病理排障',
+  scenario_diagnosis: '场景分析',
 };
 
 export const CONFIDENCE_LABELS: Record<ConfidenceLevel, { label: string; hint: string }> = {
   sure: { label: '很有把握', hint: '确信推理成立（答错将标为高危误区）' },
   unsure: { label: '不太确定', hint: '有直觉但不完全笃定' },
-  guess: { label: '纯靠蒙的', hint: '随机猜测（答对将标为疑似蒙对）' },
+  guess: { label: '纯靠蒙的', hint: '猜对会单独记录，不算通过' },
 };

@@ -6,29 +6,29 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在机器人控制中，我们常用齐次变换矩阵 ${}^{A}T_{B} \in SE(3)$ 表示坐标系 $\{B\}$ 相对于坐标系 $\{A\}$ 的位姿（它同时把 $\{B\}$ 系下的齐次点坐标映射到 $\{A\}$ 系下：${}^{A}p = {}^{A}T_{B}\,{}^{B}p$）。已知基座到末端的变换 ${}^{\text{base}}T_{\text{ee}}$，以及腕部相机相对于末端的安装变换 ${}^{\text{ee}}T_{\text{cam}}$。若视觉检测给出目标物体在相机系下的齐次坐标 ${}^{\text{cam}}p$，要把该点变换到基座坐标系下，应使用哪个公式？
+    $A$ 把末端坐标转到基座系，$B$ 把相机坐标转到末端系。相机系的齐次列向量 $p$ 在基座系中怎么写？
   options:
     - id: A
       text: |-
-        ${}^{\text{base}}p = {}^{ \text{ee}}T_{\text{cam}}\,{}^{\text{base}}T_{\text{ee}}\,{}^{\text{cam}}p$，先左乘相机外参再左乘末端正运动学矩阵。
+        $BAp$
       is_correct: false
       misconception: |-
         混淆了矩阵乘法的右到左下标消元顺序：${}^{\text{base}}T_{\text{ee}}$ 的输入必须是末端系坐标，直接乘以 ${}^{\text{cam}}p$ 会导致参考系不匹配。
     - id: B
       text: |-
-        ${}^{\text{base}}p = ({}^{\text{base}}T_{\text{ee}})^{-1}\,{}^{\text{ee}}T_{\text{cam}}\,{}^{\text{cam}}p$，因为刚体变换从子系到父系必须取逆。
+        $A^{-1}Bp$
       is_correct: false
       misconception: |-
         误把 ${}^{\text{base}}T_{\text{ee}}$ 的作用方向记反了：它本来就是将末端系点映射到基座系，取逆后会变成基座到末端的变换。
     - id: C
       text: |-
-        ${}^{\text{base}}p = {}^{\text{base}}T_{\text{ee}}\,{}^{\text{ee}}T_{\text{cam}}\,{}^{\text{cam}}p$，按从右向左顺序完成 $\text{cam} \to \text{ee} \to \text{base}$ 映射。
+        $ABp$
       is_correct: true
       rationale: |-
         遵循相邻上下标相消规则：${}^{\text{ee}}T_{\text{cam}}\,{}^{\text{cam}}p$ 先得到 ${}^{\text{ee}}p$，再左乘 ${}^{\text{base}}T_{\text{ee}}$ 得到 ${}^{\text{base}}p$。
     - id: D
       text: |-
-        ${}^{\text{base}}p = {}^{\text{base}}T_{\text{ee}}\,({}^{\text{ee}}T_{\text{cam}})^{-1}\,{}^{\text{cam}}p$，需先抵消腕部相机的固定安装偏置再左乘末端正运动学矩阵。
+        $AB^{-1}p$
       is_correct: false
       misconception: |-
         $({}^{\text{ee}}T_{\text{cam}})^{-1} = {}^{\text{cam}}T_{\text{ee}}$ 是把末端系点转到相机系，作用在 ${}^{\text{cam}}p$ 上属于参考系错配。
@@ -55,7 +55,7 @@
   difficulty: 2
   code_language: python
   stem: |-
-    某同学写了一个工具函数，用于把基座坐标系下规划好的路点批量变换到腕部相机坐标系，以便叠加投影到相机图像上。在单位姿态或仅平移的测试样例上该函数完全正常；但在机械臂真实大角度转动后，投影到图像上的路点严重偏移，且校验 `T_cam_base @ T_base_cam` 偏离单位阵。请找出代码中唯一的原因：
+    把基座路点转到相机系时，纯平移测试通过，旋转后投影却偏了。哪处需要改？
   code_snippet: |-
     import numpy as np
 
@@ -83,25 +83,25 @@
   options:
     - id: A
       text: |-
-        `invert_se3` 中的平移求逆符号写反了，第 9 行应改为 `T_inv[:3, 3] = R.T @ t`，否则在经过旋转后平移偏移方向会反向翻倍。
+        逆变换的平移项改为 `R.T @ t`
       is_correct: false
       misconception: |-
         对刚体变换 $T = (R, t)$，其解析逆为 $(R^\top, -R^\top t)$，因为 $R^\top(Rp + t) - R^\top t = p$；去掉负号反而会导致纯平移测试都失败。
     - id: B
       text: |-
-        第 20 行逆变换连乘顺序写反了，应改为 `T_ee_cam_inv @ T_base_ee_inv`。
+        逆矩阵连乘改为 `T_ee_cam_inv @ T_base_ee_inv`
       is_correct: true
       rationale: |-
         已知 ${}^{\text{base}}T_{\text{cam}} = {}^{\text{base}}T_{\text{ee}}\,{}^{\text{ee}}T_{\text{cam}}$，由 $(AB)^{-1}=B^{-1}A^{-1}$ 得 ${}^{\text{cam}}T_{\text{base}} = ({}^{\text{ee}}T_{\text{cam}})^{-1}({}^{\text{base}}T_{\text{ee}})^{-1}$。
     - id: C
       text: |-
-        第 23 行转置方向有误，对行向量批量矩阵乘应写成 `pts_h @ T_cam_base` 才能得到相机系下的三维点。
+        改用行向量右乘 `pts_h @ T_cam_base` 并取前三列
       is_correct: false
       misconception: |-
         `pts_h` 形状为 `(N, 4)`，`pts_h.T` 为 `(4, N)`，`T_cam_base @ pts_h.T` 再转置等价于 `pts_h @ T_cam_base.T`；写成 `pts_h @ T_cam_base` 会丢掉平移分量。
     - id: D
       text: |-
-        `invert_se3` 不能用 `R.T` 替代 `np.linalg.inv(R)`，因为齐次矩阵的左上角旋转子块通常并不满足正交性。
+        旋转矩阵不正交，求逆不能用转置
       is_correct: false
       misconception: |-
         合法的 $SE(3)$ 齐次矩阵左上角 $R \in SO(3)$ 恒满足正交性 $R^{-1} = R^\top$；使用 `R.T` 不仅数学精确，而且数值更稳定、开销更小。
@@ -130,29 +130,29 @@
   type: single_choice
   difficulty: 3
   stem: |-
-    在搭建机械臂视觉抓取系统时，需要对相机进行手眼标定（Hand-Eye Calibration）。若分别采用眼在手上（Eye-in-Hand，相机固定于腕部）和眼在手外（Eye-to-Hand，相机固定于桌边支架）两种安装方式，用棋盘格/AprilTag 标定板求解 $AX = XB$ 时，关于两者待求未知矩阵 $X$ 的物理含义、相对运动定义以及误差传播特点，哪项表述最准确？
+    用 $AX=XB$ 做手眼标定。相机装在手腕或固定在桌边时，哪种说法正确？
   options:
     - id: A
       text: |-
-        两种配置下 $X$ 都表示相机系到基座系的固定外参 ${}^{\text{base}}T_{\text{cam}}$，且只需将标定板放在末端移动并保证 $A, B$ 取值完全一致即可直接复用同一求解器。
+        两种安装方式都求相机到基座的固定变换
       is_correct: false
       misconception: |-
         Eye-in-Hand 中相机随末端运动，${}^{\text{base}}T_{\text{cam}}$ 不是常量；待求固定外参是 ${}^{\text{ee}}T_{\text{cam}}$，与 Eye-to-Hand 的 ${}^{\text{base}}T_{\text{cam}}$ 完全不同。
     - id: B
       text: |-
-        Eye-in-Hand 只要把标定板贴死在桌面并采集多组纯平移末端位姿，就可以唯一解出旋转矩阵 $R_X$ 与平移向量 $t_X$，无需激励多轴旋转。
+        腕部相机只采纯平移，就能确定完整外参
       is_correct: false
       misconception: |-
         在 $AX = XB$（Tsai-Lenz / Park-Martin）中，若所有机械臂运动均为纯平移（$R_A = I$），方程退化为无法约束 $R_X$ 的奇异系统；至少需要绕两个非平行轴旋转才能唯一可观。
     - id: C
       text: |-
-        Eye-to-Hand 即使相机支架发生轻微碰撞偏转，只要机器人正运动学编码器仍然准确，就无需重新标定；而 Eye-in-Hand 必须在每次抓取目标切换时重新求解 $AX = XB$。
+        桌边支架偏转后，只要编码器准确就不用重标
       is_correct: false
       misconception: |-
         支架偏转直接改变 Eye-to-Hand 的 ${}^{\text{base}}T_{\text{cam}}$，必须重新标定；而 Eye-in-Hand 的 ${}^{\text{ee}}T_{\text{cam}}$ 是固连刚体变换，标定一次后对所有关节姿态均有效。
     - id: D
       text: |-
-        Eye-in-Hand 求 ${}^{\text{ee}}T_{\text{cam}}$，Eye-to-Hand 求 ${}^{\text{base}}T_{\text{cam}}$；后者令 $A$ 取 ${}^{\text{ee}}T_{\text{base}}$ 相对运动即可。
+        腕部相机相对末端固定，桌边相机相对基座固定
       is_correct: true
       rationale: |-
         利用标定板相对静止（Eye-in-Hand）或相机相对基座静止（Eye-to-Hand）构造闭环等式，均能统一消去未知固定量并化归为标准 $AX = XB$ 方程。
@@ -180,29 +180,29 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    初学者在描述机械臂末端姿态时，常从最直观的欧拉角（Roll-Pitch-Yaw）转向四元数（Quaternion）。关于欧拉角万向锁（Gimbal Lock）与单位四元数的核心直觉，下列哪项表述最准确？
+    用滚转、俯仰、偏航角表示姿态时，什么是万向锁？单位四元数有何不同？
   options:
     - id: A
       text: |-
-        欧拉角在中间轴达 $\pm 90^\circ$ 时首尾轴重合丢失一个自由度；单位四元数以单位模长约束无奇异点表示 $SO(3)$。
+        俯仰到 ±90° 时首尾轴共线，四元数没有这种奇异性
       is_correct: true
       rationale: |-
         万向锁是 3 参数欧拉角的参数化奇异性；单位四元数位于 3-球面 $S^3$ 上，不存在局部自由度退化奇异点，且插值（SLERP）平滑自然。
     - id: B
       text: |-
-        万向锁是指机械臂物理关节撞到了限位开关而无法继续转动；改用单位四元数后，就能在硬件层面消除关节机械限位并额外增加一个真实旋转自由度。
+        关节到达机械限位，换成四元数就能多一个转动自由度
       is_correct: false
       misconception: |-
         万向锁纯粹是三维旋转数学参数化的奇异性，与物理关节限位无关；刚体三维旋转本质始终只有 3 个自由度，四元数的 4 个参数受 $\|q\|=1$ 约束。
     - id: C
       text: |-
-        单位四元数只需要 3 个自由分量就能唯一表示每个三维旋转，因此在实际程序中可以任意缩放四元数各分量而不影响其对应的物理旋转矩阵。
+        四元数的三个自由分量能全局唯一地表示每个旋转
       is_correct: false
       misconception: |-
         用于旋转计算的四元数必须满足单位模长 $\|q\|=1$（非零标量缩放确实不改变对应旋转，但直接把任意 4 个分量代入标准旋转公式会改变行列式与长度）。
     - id: D
       text: |-
-        在俯仰角接近 $0^\circ$ 时欧拉角会出现万向锁，此时滚转轴和偏航轴完全垂直；因此只有靠近水平桌面操作时才需要考虑换用四元数。
+        俯仰为 0° 时首尾轴垂直，欧拉角失去一个自由度
       is_correct: false
       misconception: |-
         在标准 ZYX 欧拉角下，$0^\circ$ 俯仰角反而是三轴正交、最远离奇异点的位置；万向锁发生在中间俯仰角接近 $\pm 90^\circ$ 使 X 轴与 Z 轴重合时。
@@ -228,7 +228,7 @@
   difficulty: 2
   code_language: python
   stem: |-
-    某研究员按 Zhou et al. (2019) 实现 `rot6d_to_matrix`，将策略网络输出的 6D 旋转向量映射为合法旋转矩阵 $R \in SO(3)$。单元测试传入标准单位正交基向量时全部通过；但在真实神经网络训练中，下游仿真器频繁报错 `Invalid rotation matrix: orthogonality violated`。请找出代码中唯一的关键问题：
+    6D 旋转转换函数用标准正交基测试能过，换成网络输出却不正交。错在哪？
   code_snippet: |-
     import torch
     import torch.nn.functional as F
@@ -252,25 +252,25 @@
   options:
     - id: A
       text: |-
-        第 17 行叉乘顺序反了，应改成 `torch.cross(b2, b1, dim=-1)`，否则生成的矩阵行列式 $\det(R)$ 恒等于 $-1$。
+        交换叉乘顺序，用 `cross(b2,b1)`
       is_correct: false
       misconception: |-
         按列堆叠 $[b_1, b_2, b_3]$ 构成右手系时，$b_3 = b_1 \times b_2$ 恰使 $\det(R) = +1$；改成 `cross(b2, b1)` 反而得到反射矩阵。
     - id: B
       text: |-
-        第 19 行堆叠轴向不对，应改成 `dim=-2` 才能让三个正交基向量作为旋转矩阵的三列存在。
+        把堆叠轴改为 `dim=-2` 才能按列拼接
       is_correct: false
       misconception: |-
         对形状 `(..., 3)` 的三个向量执行 `torch.stack(..., dim=-1)` 正是沿着最后一维（列方向）排列成列向量；`dim=-2` 会生成转置矩阵 $R^\top$。
     - id: C
       text: |-
-        第 13 行投影误用了未归一化的 `a1`，应改为 `dot = (b1 * a2).sum(dim=-1, keepdim=True)`。
+        算投影系数时把 `a1` 换成 `b1`
       is_correct: true
       rationale: |-
         $a_2$ 在 $b_1$ 方向的投影为 $(b_1^\top a_2)b_1$；误用 `a1` 会多乘一个 $\|a_1\|_2$ 因子，导致 $\|a_1\|_2 \neq 1$ 时 $b_2$ 与 $b_1$ 不再正交。
     - id: D
       text: |-
-        第 17 行后必须显式再执行一次 `b3 = F.normalize(b3, dim=-1)`，因为两个正交单位向量叉乘后的模长在三维欧氏空间中恒等于 $\sqrt{2}$。
+        正交单位向量叉乘后长度为 √2，需再归一化
       is_correct: false
       misconception: |-
         互相正交的单位向量满足 $\|b_1 \times b_2\| = \|b_1\|\|b_2\|\sin 90^\circ = 1$；`b3` 模长偏离 1 只是因为前一步 `b1` 与 `b2` 并非正交。
@@ -297,29 +297,29 @@
   type: single_choice
   difficulty: 3
   stem: |-
-    在训练模仿学习策略直接回归末端姿态时，若采用单位四元数 $q \in S^3$ 作为输出，并在每个时间步使用标准欧氏均方误差 $\mathcal{L} = \|q_{\text{pred}} - q_{\text{gt}}\|_2^2$ 进行监督，往往会观察到在一条平滑旋转的演示轨迹中，模型突然在某些姿态处预测失真甚至输出接近零向量。哪项分析最准确地解释了这一现象及其根治方案？
+    平滑示范中，直接用 MSE 回归四元数却偶尔预测出接近零的向量。原因和改法是什么？
   options:
     - id: A
       text: |-
-        这是因为四元数分量值域为 $[-1, 1]$，直接用 MSE 损失会让梯度在接近 $0$ 处消失；只要在网络末端加 `tanh` 激活并把学习率放大 10 倍，就能消除跨半球跳变。
+        零点附近 MSE 梯度消失，应加 tanh 并提高学习率
       is_correct: false
       misconception: |-
         MSE 在预测靠近目标时梯度自然变小，这并非导致预测跳变或输出接近零向量的原因；`tanh` 无法解决 $q$ 与 $-q$ 表示同一旋转的拓扑歧义。
     - id: B
       text: |-
-        单位四元数对 $SO(3)$ 双重覆盖（$q$ 与 $-q$ 同义），跨半球标签反号使 MSE 惩罚高达 $4$ 并拉向零；可用符号不变损失或 6D 旋转消除。
+        相反符号可表示同一姿态，改用符号不变损失或 6D 表示
       is_correct: true
       rationale: |-
         对同一物理旋转 $q$ 与 $-q$ 距离为 $\|q - (-q)\|_2^2 = 4$，确定性网络最小化均方误差会输出 $(q + (-q))/2 = 0$，改用 $1 - (q_{\text{pred}}^\top q_{\text{gt}})^2$ 或 Zhou 6D 表征可根治该拓扑不连续平均崩溃。
     - id: C
       text: |-
-        双重覆盖只发生在零度单位姿态 $I$ 处，只要数据采集时避开初始零位姿态，或对所有样本强制要求标量实部 $w$ 严格等于 $0$，就能获得全局唯一的连续 4D 映射。
+        仅单位姿态有双重覆盖，避开初始姿态就能解决
       is_correct: false
       misconception: |-
         $q$ 与 $-q$ 等价性对每一个 $R \in SO(3)$ 都成立；强制 $w \ge 0$ 仅是半球约定，在赤道 $w=0$ 处仍然存在对径点符号跳变接缝，无法获得全局连续映射。
     - id: D
       text: |-
-        问题出在 MSE 对异常样本过于敏感，只要将 MSE 替换为 L1 损失（MAE）并在数据预处理中把四元数转换回欧拉角，就能保证全局连续无奇异点。
+        将四元数换成欧拉角并用 L1，可保证旋转表示全局连续
       is_correct: false
       misconception: |-
         换用 L1 仍无法区分 $q$ 与 $-q$ 是同一旋转，且退回 3D 欧拉角反而会重新引入万向锁与 $\pm\pi$ 周期卷绕不连续性。
@@ -347,29 +347,29 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在控制一台 7 自由度机械臂（如 Franka Panda）去抓取桌面上的水杯时，我们经常同时用到关节空间（Joint Space）和末端笛卡尔空间（End-Effector / Task Space）。关于正运动学（FK）与逆运动学（IK）的作用方向及解的唯一性，哪项说法最准确？
+    已知一台 7 轴机械臂的几何参数。正运动学和逆运动学各求什么？解唯一吗？
   options:
     - id: A
       text: |-
-        FK 负责根据期望末端位姿反推各关节角度，因为机器人控制器通常只接受三维笛卡尔坐标；IK 则负责根据电机编码器读数计算夹爪当前位置。
+        正解从位姿反推关节角，逆解从关节角求位姿
       is_correct: false
       misconception: |-
         恰恰把 FK 和 IK 的方向说反了：编码器读数到夹爪位姿是正运动学（FK），目标末端位姿到关节角才是逆运动学（IK）。
     - id: B
       text: |-
-        因为 7 自由度机械臂有 7 个电机，而三维空间刚体位姿有 6 个自由度，所以只要末端在工作空间内，IK 总是存在唯一确定的闭式解析解。
+        只要目标可达，7 轴臂的逆解就是唯一的解析解
       is_correct: false
       misconception: |-
         7 > 6 意味着冗余机械臂（Redundant Manipulator），给定末端位姿通常存在无穷多组关节解（构成零空间自运动），而非唯一解。
     - id: C
       text: |-
-        FK 计算需要依赖非常复杂的数值迭代求解，经常无解或陷入局部最优；而 IK 只需要把连杆变换矩阵按顺序连乘即可直接得到结果。
+        正解通常要迭代，逆解只需依次连乘各连杆的变换
       is_correct: false
       misconception: |-
         把计算复杂度颠倒了：FK 只需连乘 $T_1(q_1)\cdots T_n(q_n)$，总是高效且唯一确定；IK 需要解非线性三角方程组，可能无解、多解或数值不收敛。
     - id: D
       text: |-
-        FK 由关节角唯一求末端位姿；IK 由目标位姿反求关节角，7 轴冗余臂常有无穷多组解。
+        关节角确定末端位姿，反推关节角则可能有多解
       is_correct: true
       rationale: |-
         FK 是单值良态映射 $q \mapsto T(q)$；而 7-DoF 机械臂面向 6-DoF 末端位姿多出 1 个冗余自由度，可利用零空间调整肘部姿态而不移动夹爪。
@@ -396,29 +396,29 @@
   type: single_choice
   difficulty: 2
   stem: |-
-    机械臂在接近完全伸直的奇异构型（Singularity）时，若仍使用未经阻尼修正的逆雅可比速度控制律 $\dot{q} = J^\dagger(q)\,\dot{x}_{\text{des}}$ 让末端以恒定小速度继续向前移动，真机最常出现什么现象，其数学根源是什么？
+    机械臂接近伸直，仍用无阻尼雅可比伪逆沿接近奇异的方向前进。关节速度会怎样？
   options:
     - id: A
       text: |-
-        关节速度急剧飙升甚至过流急停，因为奇异点处 $J(q)$ 降秩、$\sigma_{\min}(J)\to 0$，伪逆放大因子 $1/\sigma_{\min}$ 趋于无穷大。
+        很小的奇异值经取倒数，可能放大关节速度
       is_correct: true
       rationale: |-
         $J = U \Sigma V^\top$ 时 $J^\dagger = V \Sigma^\dagger U^\top$；若目标速度在 $\sigma_{\min} \to 0$ 的奇异方向有分量，求解出的 $\dot{q}$ 必然爆炸，而阻尼最小二乘（DLS）可将放大因子平滑限制在 $\frac{\sigma}{\sigma^2+\lambda^2}$。
     - id: B
       text: |-
-        末端执行器会出现无限加速度但所有关节电机几乎静止不动，因为奇异构型会使正运动学齐次矩阵连乘的结果退化为单位矩阵并锁定编码器输出。
+        末端加速度趋于无穷，所有关节却几乎静止
       is_correct: false
       misconception: |-
         正运动学 $T(q)$ 在奇异点处完全平滑合法且并非单位阵；真正退化的是微分映射矩阵 $J(q)$ 的行秩，导致求解 $\dot{q}$ 时发散而非静止。
     - id: C
       text: |-
-        关节力矩会瞬间归零并进入自由落体状态，因为奇异点下 $\det(J^\top J) = 0$ 使重力补偿项 $\tau_g(q)$ 无法计算。
+        重力补偿无法计算，关节力矩会同时归零
       is_correct: false
       misconception: |-
         重力补偿力矩 $\tau_g(q)$ 与雅可比伪逆无关；静力关系 $\tau = J^\top F$ 在奇异点处反而是“部分外力可完全由连杆结构承担而不需电机力矩”。
     - id: D
       text: |-
-        雅可比矩阵 $J(q)$ 的维度会从 $6 \times n$ 缩减为 $5 \times n$，只要把速度指令改成纯旋转角速度即可完全避免矩阵求逆报错。
+        雅可比自动减少一行，改发纯角速度就能恢复
       is_correct: false
       misconception: |-
         矩阵尺寸由空间维度和关节数决定，不会动态改变；奇异构型也包括腕部奇异（两个旋转轴重合），纯旋转角速度同样会触发速度飙升。
@@ -447,7 +447,7 @@
   difficulty: 4
   code_language: python
   stem: |-
-    某研究员实现了一个基于阻尼最小二乘（DLS）的迭代逆运动学求解器。当目标姿态与当前末端姿态都靠近世界系单位姿态（$R_{\text{cur}} \approx I$）时，位置与姿态误差都能在十几次迭代内顺利收敛；但一旦末端朝向大幅翻转（例如绕世界 $X$ 或 $Y$ 轴转动超过 $90^\circ$），位置误差仍能下降，而姿态误差却持续震荡甚至反向增大。请找出代码中的关键坐标系错配：
+    这段 DLS 逆解在小转角时收敛，大角度翻转时位置收敛、姿态却震荡。该改哪里？
   code_snippet: |-
     import numpy as np
 
@@ -474,25 +474,25 @@
   options:
     - id: A
       text: |-
-        第 19 行到第 21 行误用了右伪逆形式 `J.T @ inv(J @ J.T + lam^2 I)`，对冗余机械臂必须改成 `inv(J.T @ J + lam^2 I) @ J.T` 才能保证姿态收敛。
+        冗余臂必须把右侧阻尼逆改为左侧阻尼逆
       is_correct: false
       misconception: |-
         由 Woodbury 矩阵恒等式，$(J^\top J + \lambda^2 I)^{-1}J^\top \equiv J^\top(JJ^\top + \lambda^2 I)^{-1}$ 对任意矩阵 $J$ 严格恒等；右侧只需对 $6 \times 6$ 矩阵求逆，计算更高效。
     - id: B
       text: |-
-        第 15 行的位置误差应改写到当前末端坐标系 `R_cur.T @ (p_target - p_cur)`，否则旋转较大时位置误差与 `J_world` 的线性行不再对齐。
+        把位置误差转到末端系再送入 `J_world`
       is_correct: false
       misconception: |-
         `J_world` 的前三行给出的是末端线速度在世界系下的表达 $\dot{p}_w$，因此 `p_target - p_cur`（世界系位置误差）恰与其对齐；改成末端系反而会导致位置也出错。
     - id: C
       text: |-
-        第 16 行求得的是末端（Body）系旋转误差，与世界系 `J_world` 不匹配；应改为 `so3_log(R_target @ R_cur.T)`。
+        旋转误差改用 `so3_log(R_target @ R_cur.T)`
       is_correct: true
       rationale: |-
         $R_{\text{target}} = R_{\text{cur}}\exp([\theta_b]_\times) = \exp([\theta_w]_\times)R_{\text{cur}}$，两者相差伴随旋转 $\theta_w = R_{\text{cur}}\theta_b$，直接将 $\theta_b$ 送入世界系 `J_world` 会使旋转更新方向偏转 $R_{\text{cur}}^\top$。
     - id: D
       text: |-
-        第 20 行的阻尼系数必须写成 `lam * np.eye(6)` 而非 `(lam ** 2) * np.eye(6)`，否则二次方会让姿态角速度分量在奇异点外彻底失去收敛能力。
+        阻尼项从 `lam ** 2` 改成 `lam` 才能消除坐标错配
       is_correct: false
       misconception: |-
         DLS 目标为 $\|J\Delta q - e\|_2^2 + \lambda^2\|\Delta q\|_2^2$，正规方程中的阻尼项标准形式就是 $\lambda^2 I$（当 $\lambda=0.05$ 时 $\lambda^2=0.0025$ 反而比 $\lambda$ 更小、更不保守）。
@@ -522,29 +522,29 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在桌面精细操作（如 ALOHA、DROID、π0 等）中，标准策略观测通常同时包含“第三人称全局相机 + 腕部（Wrist）第一人称相机 + 关节本体状态 `qpos`”。初学者有时会问：既然全局相机已经能拍到整个桌面和机械臂，为什么还要额外加腕部相机和 `qpos`？下列解释最准确的是？
+    全局相机已经拍到整张桌子。抓取策略还需要腕部相机和关节位置 `qpos` 做什么？
   options:
     - id: A
       text: |-
-        腕部相机主要是为了在全局相机断电时作为热备份；`qpos` 则仅用于记录训练日志，在真实策略前向推理时通常会置零以增强泛化性。
+        腕部相机只做备用，关节位置只在记录日志时用
       is_correct: false
       misconception: |-
         腕部相机在正常运行时每步都与全局相机互补输入策略；`qpos` 是关键本体状态（提供精确关节构型与夹爪开合度），推理时置零会导致策略盲目操作。
     - id: B
       text: |-
-        全局相机看宏观布局，腕部相机消遮挡并提供近场视觉对准，`qpos` 提供精确无延迟的本体关节状态。
+        腕部画面方便近距离对准，关节读数补充本体状态
       is_correct: true
       rationale: |-
         三者从宏观上下文、近场接触视觉与高频精确本体状态三个维度互补，显著降低遮挡与深度估计歧义。
     - id: C
       text: |-
-        全局相机无法分辨物体颜色，因此需要腕部相机提供 RGB 信息；而 `qpos` 用来替代夹爪上的相机内参矩阵以消除镜头畸变。
+        腕部相机提供颜色，关节读数替代内参做畸变校正
       is_correct: false
       misconception: |-
         全局相机通常本身就是 RGB 相机，完全能分辨颜色；`qpos` 是机器人关节角度与夹爪宽度向量，与相机内参及畸变矫正无关。
     - id: D
       text: |-
-        腕部相机视角随机械臂不停晃动会严重破坏视觉特征，所以它仅用于离线数据清洗；真机部署时通常只输入全局相机即可获得最高精细插入成功率。
+        腕部视角会晃动，只适合清洗数据，精细插入只用全局视角更准
       is_correct: false
       misconception: |-
         恰恰相反：腕部相机与末端刚体固连，提供以夹爪为中心的相对视觉伺服信号，在插孔、穿线、倒水等精细操作中对成功率贡献极大。
@@ -571,29 +571,29 @@
   type: single_choice
   difficulty: 2
   stem: |-
-    在设计模仿学习或 VLA 策略的动作空间时，研究者经常在“相对末端位姿增量（Delta EEF Pose）”与“绝对关节角（Absolute Joint Position）”之间做权衡。关于这两类动作空间在跨本体迁移、长视界累积误差与控制执行层面的差异，哪项判断最准确？
+    策略输出末端位姿增量或绝对关节角，对跨机械臂迁移、误差累积和执行有什么影响？
   options:
     - id: A
       text: |-
-        Absolute Joint Position 无需依赖具体机械臂连杆长度与关节数量，可以直接零样本迁移到不同自由度的机器人；而 Delta EEF 必须严格绑定特定厂商的电机编码器零点。
+        绝对关节角可跨不同轴数直接迁移，末端增量依赖电机零点
       is_correct: false
       misconception: |-
         把两者的跨本体属性完全说反了：绝对关节角强绑定本体的自由度数、连杆构型和关节零点，而 Delta EEF 在统一笛卡尔坐标系下更易跨不同机械臂对齐语义动作。
     - id: B
       text: |-
-        Delta EEF 动作可以直接写入电机底层电流环，完全绕开 IK 求解与奇异构型风险；而 Absolute Joint Position 每步都需要调用数值 IK 解算器。
+        末端增量可直接发给电流环，绝对关节角每步都要先解 IK
       is_correct: false
       misconception: |-
         电机底层直接跟踪的是关节目标角（Joint Position）；执行 Delta EEF 反而必须在控制器端每步经过 IK 或雅可比速度映射，更容易受到奇异点影响。
     - id: C
       text: |-
-        Absolute Joint Position 与 Delta EEF 在开放式任务中的噪声分布完全等价，只要把预测频率从 10Hz 提高到 50Hz，两者对推理延迟和预测偏移的敏感度就不会有任何差异。
+        把策略从 10 Hz 提到 50 Hz，两种表示对延迟和偏移就同样敏感
       is_correct: false
       misconception: |-
         Delta 动作通过 $x_{t+1} = x_t + \Delta x_t$ 积分执行，若策略出现单向小偏置或丢帧，末端会持续漂移；绝对目标则天然锚定在参考位姿，对单步噪声和轻微丢帧表现不同。
     - id: D
       text: |-
-        Delta EEF 在局部相对运动上更易泛化且便于跨本体对齐，但依赖 IK 且小偏置容易累积漂移；Absolute Joint 无需 IK、能直接约束冗余臂构型与避障姿态，但不易跨本体直接共享。
+        末端增量易对齐但会漂移；关节角可指定构型，却依赖本体
       is_correct: true
       rationale: |-
         Delta EEF 以当前末端为参考对齐任务语义（如“向下 2cm 夹取”），跨本体友好但存在积分漂移与 IK 奇异性；Abs Joint 则精确指定整条臂的构型且免 IK，但与具体机器人强耦合。
@@ -624,35 +624,35 @@
   type: multi_choice
   difficulty: 3
   stem: |-
-    某团队在训练基于扩散模型（Diffusion Policy）或连续动作回归的桌面抓取策略时，发现损失函数下降缓慢且真机夹爪经常“完全不张开/不闭合”或末端姿态抖动剧烈。排查后发现问题出在动作与观测的**归一化、量纲与激活函数匹配**环节。以下哪些做法属于正确的工程实践？（多选）
+    抓取策略训练慢，夹爪不动、末端抖动。检查动作尺度与输出激活时，哪些处理合理？
   options:
     - id: A
       text: |-
-        为了保证动作与状态在同一量纲下训练，应该将所有关节角度（rad）、夹爪宽度（0–0.08 m）和平移增量（±0.02 m）拼成一个向量后共用同一个全局标量均值和标准差做 Z-score 归一化。
+        角度、宽度、位移拼在一起，共用一个均值和标准差
       is_correct: false
       misconception: |-
         不同维度物理量纲和数值跨度相差 1–2 个数量级；共用全局标量 std 会让大尺度关节主导损失，而夹爪宽度或细微平移增量被压缩到接近 0，直接学不动。
     - id: B
       text: |-
-        对动作向量应按维度独立（per-dimension）归一化（例如 Min-Max 映射到 $[-1, 1]$ 或分位点 `q01/q99` 裁剪归一化），以避免少数遥操作异常尖峰把正常动作幅度压缩到极窄区间。
+        各维独立缩放，可用分位点裁剪异常峰值
       is_correct: true
       rationale: |-
         分维独立归一化消除量纲差异；在真实遥操作数据中使用 1%/99% 分位数（如 OpenVLA / π0 做法）能有效抵抗偶发毛刺极值对缩放尺度的破坏。
     - id: C
       text: |-
-        对于连续旋转误差与位置增量拼接的动作，应在测试集上重新统计一套独立的均值和标准差用于反归一化（unnormalize），以减小验证损失与真实分布的偏差。
+        测试时用测试集统计量重新定义动作反归一化
       is_correct: false
       misconception: |-
         这是典型的数据泄漏且破坏训练-推理一致性：策略输出是在**训练集**归一化统计量定义的坐标系下学出来的，部署和评估必须复用保存的训练集统计量。
     - id: D
       text: |-
-        当网络末端使用 `tanh` 或扩散采样将预测动作裁剪在 $[-1, 1]$ 时，务必确保训练集目标动作严格落入该区间并留出边界余量（避免把极限开合夹爪卡在饱和区），同时保证反归一化参数随 checkpoint 持久化。
+        目标适配输出范围并留余量，随模型保存缩放参数
       is_correct: true
       rationale: |-
         `tanh` 输出渐近于 $\pm 1$ 且两端梯度趋近 0；若目标超出 $[-1, 1]$ 会物理上永远无法到达，且缺少 checkpoint 绑定的统计量会导致部署时反归一化错配引发失控。
     - id: E
       text: |-
-        对于物理值域几乎恒定或极少变化的关节（标准差接近 $10^{-6}$），直接除以原始标准差放大到标准正态分布，能让网络最快学会保持这些关节静止不动。
+        几乎不动的关节也直接除以极小的原始标准差
       is_correct: false
       misconception: |-
         除以极小 std 会把传感器微弱噪声放大 $10^6$ 倍，不仅让 MSE/去噪损失被噪声主导，还会在反归一化外推或数值微扰下引发剧烈抖动；应对近零方差维度加最小 `eps`/阈值保护或跳过缩放。
@@ -681,7 +681,7 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在机器人关节底层伺服控制中，最常用的位置 PD 控制律为 $\tau = K_p (q_{\text{des}} - q) + K_d (\dot{q}_{\text{des}} - \dot{q})$（假设已做重力补偿）。用物理直觉来理解两个增益参数 $K_p$ 与 $K_d$，下列说法最准确的是？
+    已补偿重力的关节 PD 控制器中，位置增益 $K_p$ 和速度增益 $K_d$ 分别起什么作用？
   options:
     - id: A
       text: |-
@@ -728,7 +728,7 @@
   type: scenario_diagnosis
   difficulty: 2
   stem: |-
-    在真机调试一条刚从仿真迁移过来的 6 轴机械臂关节位置控制器时，下发一个干净的阶跃目标角度后，观察到以下现象：关节快速冲过目标角并围绕目标发生持续、振幅衰减极慢的低中频晃动（约 3–5 Hz），而电机本体没有明显的刺耳高频白噪声啸叫。同时，当用手轻轻推一下静止末端时，感觉机械臂“非常硬”，几乎瞬间弹回并再次来回抖好几下。最可能的诊断与优先调参方向是？
+    关节跟踪阶跃时明显超调，随后以 3–5 Hz 晃动，很久才停。末端很硬，没有高频啸叫。先查什么？
   options:
     - id: A
       text: |-
@@ -778,7 +778,7 @@
   type: scenario_diagnosis
   difficulty: 3
   stem: |-
-    某团队部署了一个 10 Hz 的高层视觉策略，输出目标关节角直接下发给运行在 500 Hz 的底层硬刚度 PD 伺服环（每个策略周期内持续保持上一帧目标不变，即零阶保持 Zero-Order Hold）。真机运行时发现：虽然策略轨迹在宏观上完全正确，但机械臂每隔 0.1 秒都会“顿挫/抖动”一下，伴随明显的高频机械敲击声与较大的电流尖峰。在不重新训练高层策略的前提下，最根本的诊断与修复方案是？
+    10 Hz 策略给 500 Hz 高刚度 PD 环发目标角，两次更新间保持不变。每 0.1 秒顿挫一次，怎么改接口？
   options:
     - id: A
       text: |-
@@ -828,7 +828,7 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在执行“把圆柱插销插入仅大 0.5 mm 的刚性金属孔”（Peg-in-Hole）或“用海绵擦拭桌面”等富接触（Contact-Rich）任务时，如果直接沿用自由空间抓放时常用的超高刚度位置控制，往往会出现什么典型现象，为什么需要引入柔顺/阻抗控制？
+    插销和孔只差 0.5 mm。高刚度位置控制为什么容易卡住？柔顺控制能改善什么？
   options:
     - id: A
       text: |-
@@ -877,7 +877,7 @@
   type: single_choice
   difficulty: 2
   stem: |-
-    在机器人柔顺交互控制文献中，经常成对出现阻抗控制（Impedance Control）与导纳控制（Admittance Control）。关于两者的因果输入输出方向以及它们对机器人硬件（高反驱力矩臂 vs 高减速比工业位置臂）的适配性，哪项描述最准确？
+    阻抗控制和导纳控制各把什么量当输入和输出？分别适合什么样的机械臂？
   options:
     - id: A
       text: |-
@@ -925,7 +925,7 @@
   type: scenario_diagnosis
   difficulty: 4
   stem: |-
-    某团队在力矩可控机械臂上部署了一套离散时间阻抗控制器，用于压紧硬质铝合金平板。在自由空间中，末端刚度设定 $K_d = 1200\text{ N/m}$、阻尼 $D_d = 80\text{ N}\cdot\text{s/m}$ 时运行丝滑稳定。但当末端竖直下压接触到铝合金表面（环境刚度 $K_e \gg K_d$）后，末端立刻出现高频“弹跳—敲击—再弹跳”的持续极限环震荡（Limit-Cycle Chatter），且增大虚拟刚度 $K_d$ 或加大控制周期/传感延迟会让敲击愈发剧烈，而改压软海绵时则完全稳定。从离散无源性（Passivity）与采样保持视角，最准确的根因诊断是？
+    离散阻抗控制压海绵很稳，压硬板却反复弹跳。加大虚拟刚度或采样延迟后更严重。怎样从无源性解释？
   options:
     - id: A
       text: |-
@@ -982,7 +982,7 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在四足与人形机器人步态控制（Locomotion）中，现代工程界通常将经典的模型预测控制（MPC）与强化学习（RL）策略进行对比甚至融合。面向初学者，下列对两者核心特点与互补性的概括哪项最准确？
+    四足机器人走路时，模型预测控制（MPC）和强化学习策略各擅长什么？
   options:
     - id: A
       text: |-
@@ -1034,35 +1034,35 @@
   type: multi_choice
   difficulty: 2
   stem: |-
-    在人形机器人全身协调控制（Whole-Body Control, WBC）以及从人类视频/VR 遥操作向人形机器人做动作重定向（Motion Retargeting）的管线中，以下哪些技术认识或工程做法是正确的？（多选）
+    把人的动作重定向到人形机器人，再用全身控制（WBC）执行，哪些做法合理？
   options:
     - id: A
       text: |-
-        层次化 WBC（Hierarchical WBC）通常把“保持浮动基座与接触足不打滑（动力学与摩擦锥约束）”置于最高优先级，将“手臂抓取位姿”或“默认站姿正则”放在次级优先级（利用高优先级任务的零空间求解），防止为了够物体而把自己拉倒。
+        先满足接触和动力学约束，再优化手部任务
       is_correct: true
       rationale: |-
         零空间投影（Null-Space Projection）或分级 QP 允许在严格不破坏平衡与静摩擦约束的前提下，尽最大可能满足次级操作与姿态任务。
     - id: B
       text: |-
-        做人形动作重定向（Retargeting）时，只需把人类骨架的原始欧拉关节角按 1:1 原样复制给人形机器人，即使两人身高、臂长比例与关节自由度数量不同，双脚也绝不会穿地或悬空漂移。
+        人的关节角直接复制到机器人，就能保持脚部接触
       is_correct: false
       misconception: |-
         不同身体比例下直接复制局部关节角会导致严重的脚底滑步、穿地/悬空和末端接触错位（例如无法同时对齐双脚触地和双手持物），必须做带比例缩放与接触约束的逆运动学/轨迹优化重定向。
     - id: C
       text: |-
-        由于人形机器人拥有浮动基座（Floating Base，6 个非驱动自由度），全身动力学中无法像固定底座机械臂那样任意给基座施加外力矩，必须通过足底接触力 $\lambda$（满足单边法向力与摩擦锥约束）来间接控制质心与姿态。
+        浮动基座不能直接驱动，可用足底接触力调姿
       is_correct: true
       rationale: |-
         浮动基座模型 $M\ddot{q} + C + g = S^\top\tau + J_c^\top\lambda$ 中驱动选择矩阵 $S$ 对基座 6 维为 0，只能借助地面接触反力驱动全身平衡。
     - id: D
       text: |-
-        WBC 只需解决运动学层面的多任务位置分配，完全不需要考虑关节力矩上限、地面摩擦系数或脚底支撑多边形（Support Polygon），这些因素仅会影响外观美观度。
+        按运动学分配位置即可，力矩上限和摩擦只影响动作外观
       is_correct: false
       misconception: |-
         WBC 的核心正是耦合全身动力学与物理可行性约束（力矩极限、摩擦锥、单边接触力、零力矩点/支撑多边形）；忽视这些约束会直接导致滑脚与摔倒。
     - id: E
       text: |-
-        高质量的人形遥操作动作重定向通常会综合考虑骨骼比例匹配、关键点（手/脚/骨盆）空间对齐、脚部触地防滑约束以及关节限位/自碰撞避让，并输出动力学可行的参考轨迹供 WBC 或 RL 跟踪器使用。
+        重定向要考虑身材比例、脚部接触、关节限位和自碰撞
       is_correct: true
       rationale: |-
         仅满足几何对齐的重定向动作往往违背质心平衡或力矩限制，结合碰撞避让、关节限位与物理跟踪验证是人形遥操作与模仿学习落地的关键前置步骤。
@@ -1089,7 +1089,7 @@
   type: scenario_diagnosis
   difficulty: 3
   stem: |-
-    某团队为一台四足机器人设计了经典的质心动力学 MPC（Centroidal / Single Rigid-Body MPC）配合底层 WBC。平地小跑（Trot）时姿态平稳；但一旦需要机器人连续跨越多个间距紧凑的高台阶并抵抗侧向强推时，暴露出两个现象：① 将预测时域 $N$ 从 10 步延长到 40 步（步长 30 ms）后，求解耗时超出控制周期引发严重丢帧摔倒；② 退回短时域（如仅 3–5 步）时虽然算得足够快，但机器人在跨步前几乎“看不见”后续台阶落差，频繁提前压低质心并侧翻。以下哪项诊断与演进方案最合理？
+    四足机器人上台阶，MPC 步长 30 ms。预测 40 步会超时，3–5 步又看不到后续落差。怎么兼顾？
   options:
     - id: A
       text: |-
@@ -1141,29 +1141,29 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在针孔相机（Pinhole Camera）模型中，已知相机内参矩阵 $K$ 给出焦距 $(f_x, f_y)$ 和主点光心 $(c_x, c_y)$，某像素 $(u, v)$ 对应的有效深度值为 $Z$（单位：米）。如果要把该像素反投影（Back-project）为**相机坐标系**下的三维空间点 $(X, Y, Z)$，以下哪个公式正确？
+    针孔相机中，像素 $(u,v)$ 的光轴深度为 $Z$，焦距 $(f_x,f_y)$，主点 $(c_x,c_y)$。如何求相机系的 $(X,Y)$？
   options:
     - id: A
       text: |-
-        $X = \dfrac{u \cdot f_x}{Z} + c_x,\quad Y = \dfrac{v \cdot f_y}{Z} + c_y$，因为焦距越长像素对应的横向物理间距就越宽。
+        $(uf_x/Z+c_x, vf_y/Z+c_y)$
       is_correct: false
       misconception: |-
         公式与相似三角形几何完全相反：深度 $Z$ 越远（物体越远），同样像素偏差对应的真实物理横向尺寸应该越**大**（与 $Z$ 成正比、与 $f$ 成反比），且需先减去主点 $(c_x, c_y)$。
     - id: B
       text: |-
-        $X = (u - c_x) \cdot f_x \cdot Z,\quad Y = (v - c_y) \cdot f_y \cdot Z$，先去除光心偏置后将像素坐标乘以焦距再放大深度。
+        $((u-c_x)f_xZ,(v-c_y)f_yZ)$
       is_correct: false
       misconception: |-
         焦距 $f_x, f_y$ 的单位是像素，正投影是 $u = f_x \frac{X}{Z} + c_x$；反解 $X$ 时必须**除以** $f_x$ 而非乘以 $f_x$，否则量纲和尺度错放大了 $f_x^2$ 倍（数十万倍）。
     - id: C
       text: |-
-        $X = (v - c_x)\dfrac{Z}{f_y},\quad Y = (u - c_y)\dfrac{Z}{f_x}$，把行索引作为横向物理坐标并用垂直焦距来统一修正宽长比。
+        $((v-c_x)Z/f_y,(u-c_y)Z/f_x)$
       is_correct: false
       misconception: |-
         混淆了像素横纵坐标与内参配对关系：在标准图像坐标系中 $u$（列方向）对应 $X, f_x, c_x$，$v$（行方向）对应 $Y, f_y, c_y$，交叉配对会导致点云镜像畸变。
     - id: D
       text: |-
-        $X = \dfrac{(u - c_x)\,Z}{f_x},\quad Y = \dfrac{(v - c_y)\,Z}{f_y}$，先减主点偏移再按相似三角形缩放。
+        $((u-c_x)Z/f_x,(v-c_y)Z/f_y)$
       is_correct: true
       rationale: |-
         由针孔投影公式 $u = f_x X / Z + c_x$ 与 $v = f_y Y / Z + c_y$ 直接代数反解即得，且物理量纲与远大近小透视规律完全吻合。
@@ -1191,29 +1191,29 @@
   type: multi_choice
   difficulty: 2
   stem: |-
-    在搭建真实桌面具身感知策略（如抓取玻璃杯、不锈钢餐具或进行跨视角泛化）时，关于消费级 RGB-D 深度相机的物理失效模式以及“多视角 2D 视觉特征 vs 显式 3D 点云/体素表征”的策略权衡，哪些说法是正确的？（多选）
+    抓玻璃杯和金属餐具时，RGB-D 会遇到什么问题？多视角 RGB 和点云各有什么优缺点？
   options:
     - id: A
       text: |-
-        结构光或红外双目 RGB-D 相机在面对透明玻璃、镜面不锈钢或极低纹理纯黑吸光材质时，常出现大面积深度空洞（置 0）、穿透到桌面后方或严重飞点噪声，直接把原始点云送入策略极易漏抓或误判物体位置。
+        透明或反光表面可能产生空洞、飞点或错误深度
       is_correct: true
       rationale: |-
         主动红外图案会被玻璃折射穿透、被金属镜面全反射或被深色材质吸收，导致双目匹配失败或 ToF 多路径伪影，这是真实 RGB-D 操作的核心痛点。
     - id: B
       text: |-
-        由于 3D 点云天然由米制坐标组成，只要将多视角 RGB-D 全部拼接成点云喂给 PointNet，就完全不需要任何相机外参标定误差校正，也不受桌面背景遮挡影响。
+        多视角点云有米制坐标，拼接时不用标定外参
       is_correct: false
       misconception: |-
         多相机点云融合极度依赖精确的外参标定 ${}^{\text{base}}T_{\text{cam}}$；只要外参旋转偏 $1^\circ$，两视角同一物体就会重影错开数厘米，遮挡区域同样仍是点云盲区。
     - id: C
       text: |-
-        2D 多视角 RGB 策略因为没有显式深度通道，因此在空间泛化时必然完全无法利用不同视角间的三角视差几何，哪怕增加手眼相机和海量多样化数据也无法完成毫米级插拔。
+        多视角 RGB 缺少深度通道，无法利用视差估计空间关系
       is_correct: false
       misconception: |-
         大量工作（如 ACT、ALOHA、π0）已证明多视角 2D RGB（尤其是第三人称 + 腕部近场相机）能通过隐式立体线索与大规模预训练 ViT 实现极高精度的精细操作。
     - id: D
       text: |-
-        3D 点云/体素表征在桌面几何裁剪（Crop Workspace）、物体空间位置外推与少样本跨场景泛化上通常具备更强的三维归纳偏置；而 2D 视觉表征更容易直接复用大规模互联网预训练视觉/VLM 基座并保留透明/反光物体的高频外观纹理。
+        点云便于几何裁剪，RGB 便于复用视觉预训练和纹理
       is_correct: true
       rationale: |-
         这准确总结了 3D 策略（如 DP3 / PerAct / RVT）与 2D 预训练策略（如 RT-2 / OpenVLA / π0）各自最突出的优势与互补性。
@@ -1245,7 +1245,7 @@
   difficulty: 3
   code_language: python
   stem: |-
-    某工程师编写了将 16 位毫米级深度图（形状 `H=480, W=640`）反投影为相机坐标系三维点云的函数。该函数运行全程不报任何维度或类型错误，在方形且光心居中的合成单测图（如 `256×256`、`fx=fy, cx=cy` 且中心单个像素有效）上测试也通过；但在真实 `640×480` 相机采集的桌面数据上，水平桌面竟然竖直立起变成一堵侧墙，且机械臂向左移动时点云反而上下运动。请找出代码中唯一的致命缺陷：
+    毫米深度图反投影时，方图中心点测试通过，640×480 实拍却把左右运动变成了上下运动。哪儿错了？
   code_snippet: |-
     import numpy as np
 
@@ -1272,25 +1272,25 @@
   options:
     - id: A
       text: |-
-        第 15–19 行 `meshgrid` 在 `indexing="ij"` 下把行与列反解成了 `u_grid, v_grid`，应改为 `v_grid, u_grid`。
+        `meshgrid` 按 ij 索引，返回值应先接收 v 再接收 u
       is_correct: true
       rationale: |-
         错误赋值导致横向 `u` 与纵向 `v` 完全互换（两个输出数组形状同为 `(H, W)` 故绝不报错），使重构点云沿 $X=Y$ 对角线转置镜像，桌面竖成侧墙且左右/上下颠倒。
     - id: B
       text: |-
-        第 12 行毫米转米应该乘以 `1e3` 而不是 `1e-3`，否则深度值缩小一百万倍会导致水平桌面被压成垂直平面。
+        毫米转米的倍率应从 `1e-3` 改成 `1e3`
       is_correct: false
       misconception: |-
         $1\text{ m} = 1000\text{ mm}$，所以毫米转米确实是 `* 1e-3`（`/ 1000.0`）；且纯等比例缩放不会让水平面旋转变成竖直侧墙，也不会使左右运动变成上下运动。
     - id: C
       text: |-
-        第 20–21 行反投影公式应把除以 `fx, fy` 改为除以 `fy, fx`，因为 NumPy 默认行优先存储导致焦距参数与像素轴向相反。
+        行优先存储要求调换投影公式中的 `fx` 和 `fy`
       is_correct: false
       misconception: |-
         标准针孔内参定义中 `fx, cx` 始终绑定图像列坐标 `u`（水平方向），`fy, cy` 始终绑定图像行坐标 `v`（垂直方向）；互换焦距无法修复 `u_grid/v_grid` 轴向整体互换。
     - id: D
       text: |-
-        第 22 行 `np.stack` 必须改为 `axis=0` 并返回 `(3, N)`，因为按 `axis=-1` 堆叠会把三个坐标轴隐式交换成 `(y, z, x)`。
+        `stack` 沿最后一维拼接会交换坐标，应改用第 0 维
       is_correct: false
       misconception: |-
         `np.stack([x, y, z], axis=-1)` 输出标准 `(N, 3)` 点云数组，列序严格为 `[X, Y, Z]`；改用 `axis=0` 只会转置为 `(3, N)` 而不会修复点云本身的空间方向。
@@ -1318,29 +1318,29 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在标准单步行为克隆（Behavior Cloning, BC）中，假设策略在专家访问的状态分布 $d^{\pi^*}$ 上以监督学习达到较小的单步动作错误率 $\epsilon \in (0, 1)$。将该策略部署到长度为 $T$ 的闭环控制任务中时，最坏情况下的累积任务误差（或期望失败代价）随步长 $T$ 如何增长，其核心原因是什么？
+    行为克隆在专家分布下单步错误率为 $\epsilon$。每步代价有界时，长度 $T$ 的闭环任务，最坏累积误差上界怎样随 $T$ 增长？
   options:
     - id: A
       text: |-
-        误差随步长 $T$ 呈指数级 $\Omega(2^T \epsilon)$ 爆炸，因为神经网络的前向推理误差在每一时间步都会经由反向传播再次污染策略网络参数并使状态空间完全不可逆。
+        指数级，推理时的错误会反向更新策略参数
       is_correct: false
       misconception: |-
         推理部署阶段策略参数已冻结，不存在反向传播污染参数的过程；经典 BC 复合误差上界是随步长 $T$ 呈二次方 $O(T^2 \epsilon)$ 增长，而非指数级爆炸。
     - id: B
       text: |-
-        误差随步长 $T$ 呈二次方 $O(T^2 \epsilon)$ 增长，因为每一步微小动作偏差都会把机器人带到专家很少覆盖的分布外状态（Covariate Shift），导致后续每步错误率上升并不断累积。
+        二次级，偏离示范后可能持续在陌生状态出错
       is_correct: true
       rationale: |-
         第 $t$ 步发生偏离的概率约为 $O(t\epsilon)$，一旦偏离后剩余 $(T - t)$ 步都可能持续出错，对 $t = 1 \dots T$ 求和即得到 $O(T^2 \epsilon)$ 的复合误差上界。
     - id: C
       text: |-
-        误差随步长 $T$ 呈线性 $O(T \epsilon)$ 增长，因为只要数据集满足独立同分布（i.i.d.）划分并在验证集上取得较低的 MSE 或交叉熵，测试时的闭环状态访问分布就与训练集保持完全一致。
+        线性，随机划分验证集就保证闭环状态分布不变
       is_correct: false
       misconception: |-
         闭环序贯决策破坏了 i.i.d. 假设：当前动作会改变下一时刻观测状态，因此测试分布 $d^{\pi_\theta}$ 会随误差逐渐偏离训练分布 $d^{\pi^*}$，线性上界 $O(T\epsilon)$ 仅适用于不反馈影响后续状态的预测任务。
     - id: D
       text: |-
-        误差与步长 $T$ 无关，始终保持在常数 $O(\epsilon)$ 量级，因为闭环控制回路中的传感器反馈会自动将偏离轨迹拉回专家分布，无需任何额外纠偏数据。
+        常数，有传感反馈就会自动回到专家分布
       is_correct: false
       misconception: |-
         单纯的传感器观测反馈只能让策略“看见”自身已偏离，若训练集中从未包含从该偏离状态拉回的恢复示范，模仿策略本身反而更容易输出错误或发散动作。
@@ -1367,29 +1367,29 @@
   type: single_choice
   difficulty: 2
   stem: |-
-    为缓解行为克隆在长时序任务中的复合误差，DAgger（Dataset Aggregation）采用了多轮迭代式数据聚合训练。下列哪项准确描述了 DAgger 在第 $i$ 轮的核心采样与标注机制，以及它为何能把误差上界从 $O(T^2 \epsilon)$ 降至 $O(T \epsilon)$？
+    DAgger 每轮由谁执行、由谁标注？它怎样让策略学会从偏离示范的状态恢复？
   options:
     - id: A
       text: |-
-        第 $i$ 轮完全由人类专家在全新环境中从零演示一条完整轨迹，同时丢弃前 $i-1$ 轮收集到的全部历史数据，以保证当前训练集始终只包含最新最优行为分布。
+        每轮由专家重新完整演示，替换此前数据
       is_correct: false
       misconception: |-
         丢弃历史数据且只让专家独立演示，得到的依然是专家自身分布 $d^{\pi^*}$ 上的静态样本，无法覆盖当前策略 $\pi_i$ 容易误入的偏离状态，且容易引发灾难性遗忘。
     - id: B
       text: |-
-        第 $i$ 轮固定使用当前策略 $\pi_i$ 在环境中执行并收集奖励信号，随后直接根据标量回报筛选出高回报轨迹加入数据集，完全不需要专家在偏离状态下提供纠正动作标签。
+        让策略自行执行，仅保留回报最高的轨迹
       is_correct: false
       misconception: |-
         按回报筛选高分轨迹属于过滤式 BC（Filtered BC / RWR）思路，无法为策略已经陷入的低分偏离状态补充“应该怎么救回来”的动作监督信号。
     - id: C
       text: |-
-        第 $i$ 轮向原始专家轨迹的 RGB 图像中加入大幅随机高斯噪声与颜色抖动，再复用原始专家动作作为标签重新训练，以此让模型等价于见过了所有动力学偏离后的状态。
+        在原始图像上加噪，沿用原动作作为纠偏标签
       is_correct: false
       misconception: |-
         纯图像噪声增强无法改变机器人本体所处的真实几何位置与接触状态，因此无法给出偏离目标位姿时所需的物理纠正动作（例如向左偏了 3 cm 后必须向右修正）。
     - id: D
       text: |-
-        第 $i$ 轮用策略与专家的混合策略执行以访问策略诱导的状态分布，同时请专家对这些实际访问到的状态补标最优纠正动作，并将新数据并入累积数据集重新训练下一轮策略。
+        让策略参与执行，专家补标访问到的状态，累积训练
       is_correct: true
       rationale: |-
         通过在策略真实诱导分布 $d^{\pi_i}$ 上获取专家标签并不断聚合数据集，DAgger 将序贯决策问题归约为在线无悔学习，使状态分布与训练分布逐步对齐。
@@ -1417,29 +1417,29 @@
   type: scenario_diagnosis
   difficulty: 3
   stem: |-
-    某团队用单个当前帧 RGB 图像与当前关节角作为观测，训练了一个确定性单步 MLP 行为克隆策略来完成“先伸手抓取桌面杯子，停顿确认抓稳后再抬起”的任务。验证集单步 MSE 很低，但真机部署时机械臂刚靠近杯子或在杯口上方反复小幅停顿、原地抖动，始终无法顺利进入“抬起”阶段。以下哪项是最可能的根因诊断？
+    单帧 RGB 和关节角输入的 BC 策略单步误差很低。示范是抓杯、停顿再抬起，真机却总停在杯口。为什么？
   options:
     - id: A
       text: |-
-        任务与人类遥操作数据具有明显的非马尔可夫性（当前帧观测无法区分刚抵达还是已完成停顿），单步回归把“继续静止”与“开始抬起”平均成了接近零的速度，将策略锁死在局部不动点。
+        当前帧分不清停顿阶段，回归会平均静止和抬起动作
       is_correct: true
       rationale: |-
         停顿与起步在单帧外观上几乎相同；确定性 MSE 回归在双峰动作（零速度 vs 向上速度）之间输出条件均值，导致动作幅值衰减到极小，从而无限滞留在杯口附近。
     - id: B
       text: |-
-        当前关节角输入使用了弧度制而非角度制，导致 MLP 第一层线性变换出现数值上溢，从而使输出速度在杯口正上方精确饱和为零。
+        关节角用了弧度而非角度，第一层因此出现数值上溢
       is_correct: false
       misconception: |-
         弧度制数值范围（通常在 $[-\pi, \pi]$）反而比角度制更温和且不易溢出；即使量纲需要归一化，也不会特异性地在“停顿确认抓稳”阶段把速度精确锁在零。
     - id: C
       text: |-
-        验证集 MSE 较低说明网络已经完全学到了完整的时序状态转移规律，真机停顿必然只是由于机器人底层伺服控制器的通信波特率不足所引起。
+        验证误差低就排除了策略问题，只可能是伺服通信太慢
       is_correct: false
       misconception: |-
         单帧低 MSE 只反映边缘条件期望误差小，并不能保证策略具备闭环推进能力；停顿锁死是典型的单步 BC 非马尔可夫退化现象，而非单纯串口通信带宽问题。
     - id: D
       text: |-
-        行为克隆训练过程中没有启用余弦退火学习率调度，导致网络在收敛后期丢失了对桌面背景纹理的高频记忆，从而无法检测到桌面是否存在物体。
+        没用余弦退火，策略在训练末期忘记了杯口的纹理
       is_correct: false
       misconception: |-
         机械臂已经成功靠近杯子并悬停在杯口，说明空间目标定位基本正常；缺少学习率退火不会专门诱发杯口处的犹豫停顿与动作零均值塌缩。
@@ -1466,29 +1466,29 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在 ACT（Action Chunking with Transformers）中，策略在每个决策时刻不再只预测单步动作 $a_t$，而是直接预测未来连续 $k$ 步的动作序列 $(a_t, a_{t+1}, \dots, a_{t+k-1})$。这种“动作分块（Action Chunking）”设计最核心的两个直接收益是什么？
+    ACT 一次预测并执行连续 k 步动作。比起每步单独决策，主要有哪两个好处？
   options:
     - id: A
       text: |-
-        彻底免除策略训练阶段的图像编码器前向计算，并使模型能够在没有任何示范数据的情况下自动通过在线奖励探索出最优双臂协作轨迹。
+        不再需要图像编码，也不再需要示范数据
       is_correct: false
       misconception: |-
         Action Chunking 依然依赖视觉编码器提取当前帧特征，也仍然是纯离线模仿学习方法，并不会引入在线奖励探索机制来替代示范数据。
     - id: B
       text: |-
-        将机械臂自由度压缩为单一标量指令并替代底层 PD 关节伺服环，使机器人仅需输出末端力矩最大值即可完成全部精细插拔装配任务。
+        把所有关节压成一个标量，替代底层伺服环
       is_correct: false
       misconception: |-
         Action Chunking 改变的是预测的时间跨度（从 $1$ 步变为 $k$ 步），并未降低动作空间自由度，通常仍输出目标关节位置并交由底层 PD/伺服环跟踪执行。
     - id: C
       text: |-
-        将长时序任务的有效决策步数压缩约 $k$ 倍以减轻误差累积，同时在块内保持动作时间连贯性，从而显著缓解非马尔可夫停顿与高频切换抖动。
+        减少决策次数，让块内动作更连贯
       is_correct: true
       rationale: |-
         一次预测 $k$ 步使开环子段内的决策次数减少为原来的 $1/k$，且 Transformer 解码器能建模块内连续动作相关性，有效打破单步犹豫僵局。
     - id: D
       text: |-
-        保证策略在任意未知物体位置与外力撞击扰动下都能实现零延迟闭环避障，因为预测窗口 $k$ 越大意味着系统对突发环境变化的响应频率越高。
+        预测窗口越长，对突发障碍的闭环响应就越快
       is_correct: false
       misconception: |-
         恰恰相反，如果在不重规划的情况下完整开环执行过大的动作块 $k$，策略对中途突发扰动的闭环反应反而会变慢，需要在连贯性与响应性之间折中。
@@ -1514,35 +1514,35 @@
   type: multi_choice
   difficulty: 2
   stem: |-
-    ACT 将策略建模为一个条件变分自编码器（CVAE）：训练时使用编码器从当前状态与专家动作块推断潜变量 $z$，并用解码器重构动作块；推理时则丢弃编码器。关于 ACT 中潜变量 $z$ 与 KL 散度正则项的设计，以下哪些说法是正确的？（多选）
+    ACT 用 CVAE 学动作块。训练时潜变量 z 从哪里来，KL 项和推理时的取值有什么关系？
   options:
     - id: A
       text: |-
-        训练阶段必须始终令 $z$ 为不可学习的零向量，仅靠增大动作重构的 L1 损失权重即可让解码器在多模态人类演示之间自由切换而不会发生平均。
+        训练时固定 z 为零，仅靠增大重构权重来区分风格
       is_correct: false
       misconception: |-
         若 $z$ 恒为零，解码器就退化为确定性回归模型，面对同一观测下的多条合法轨迹（如从左侧或右侧接近目标）仍会输出无意义的折中平均动作。
     - id: B
       text: |-
-        CVAE 编码器仅在训练期启用，接收关节状态与目标动作序列以捕获当前演示片段的隐式“风格/意图”变化，避免解码器在多峰人类示范上做确定性均值塌缩。
+        训练时从关节状态和专家动作块编码出示范风格
       is_correct: true
       rationale: |-
         给定风格变量 $z$ 后，目标动作序列变得近似单峰、更易被 L1 损失准确重构；推理时不再输入真实动作，因此编码器被自然丢弃。
     - id: C
       text: |-
-        推理阶段应随机输入一段离线专家的完整未来动作序列到 CVAE 编码器中，以实时动态算出当前测试任务所需的准确潜变量 $z$。
+        部署时输入一条离线专家的未来动作来计算当前 z
       is_correct: false
       misconception: |-
         测试时根本不存在待执行的未来专家动作序列，也无法将其输入编码器；ACT 推理时通常直接将 $z$ 设为标准高斯先验的均值 $0$（确保确定性部署）。
     - id: D
       text: |-
-        KL 散度项 $\beta \, D_{\mathrm{KL}}\!\left(q_\phi(z \mid a_{t:t+k}, \bar{o}_t) \,\|\, \mathcal{N}(0, I)\right)$ 将后验分布约束到标准正态先验附近，使推理期固定取先验均值 $z = 0$ 时解码器依然落在已训分布内。
+        KL 让后验靠近标准正态，推理时可取先验均值零
       is_correct: true
       rationale: |-
         若无 KL 正则，编码器会把不同轨迹映射到任意分散的远点，导致推理期取 $z=0$ 成为严重的分布外输入；超参 $\beta$ 控制重构精度与潜空间规整度的权衡。
     - id: E
       text: |-
-        超参数 $\beta$ 越大越好；把 $\beta$ 设为 $10^4$ 可以让潜变量 $z$ 携带最丰富的人类轨迹细节信息，同时完全消除解码器的动作重构误差。
+        KL 权重越大，z 就能保留越多轨迹细节
       is_correct: false
       misconception: |-
         过大的 $\beta$ 会诱发严重的后验塌缩（Posterior Collapse），迫使 $q_\phi(z \mid \cdot) \to \mathcal{N}(0, I)$ 而使 $z$ 丢失全部风格区分信息，策略又退化回普通确定性回归。
@@ -1573,7 +1573,7 @@
   difficulty: 3
   code_language: python
   stem: |-
-    某工程师实现了 ACT 风格的时序集成（Temporal Ensembling）聚合函数，希望在当前时刻 `curr_t` 将历史各时刻发出的、仍覆盖 `curr_t` 的动作块预测做指数加权平均（越新的预测权重越高）。该代码在 `chunk_size=1` 的冒烟测试及常值动作序列测试中均正常通过；但在 `chunk_size=8` 的真实轨迹测试中，每当新动作块发出，机械臂都会立刻瞬移跳向数步之后的目标位姿，并随时间步推进出现逆序回扯。请找出唯一的代码 Bug：
+    将覆盖当前时刻的动作块按新近程度加权。块长为 1 时正常，块长为 8 时却先跳到未来再回拉。索引哪里错了？
   code_snippet: |-
     import math
     import torch
@@ -1600,25 +1600,25 @@
   options:
     - id: A
       text: |-
-        第 14 行条件判断漏掉了边界等号，应该改为 `if 0 < offset <= chunk_size:`，因为新发出的动作块第 0 个元素实际上对应下一时刻而不是当前时刻 `curr_t`。
+        有效范围改为 `0 < offset <= chunk_size`
       is_correct: false
       misconception: |-
         标准 Action Chunking 约定在时刻 `issue_t` 发出的动作块索引 0 对应 `issue_t` 本身（即 `offset == 0`），索引 `chunk_size - 1` 对应 `issue_t + chunk_size - 1`；改成 `<= chunk_size` 反而会引发越界访问。
     - id: B
       text: |-
-        第 15 行对动作块做了逆序索引 `chunk[chunk_size - 1 - offset]`，应改为 `chunk[offset]`；否则新预测会误取远期末端动作，而旧预测反而误取早期首步动作。
+        按正序取 `chunk[offset]`
       is_correct: true
       rationale: |-
         当 `chunk_size == 1` 时 `offset` 恒为 0，`chunk_size - 1 - offset` 恰好等于 `0` 从而掩盖缺陷；一旦 `chunk_size > 1`，新块（`offset=0`）竟取 `chunk[7]`，导致向未来瞬移并在后续步逆序回拉。
     - id: C
       text: |-
-        第 16 行指数衰减公式符号写反了，应改为 `math.exp(decay * offset)`，这样才能保证 `offset=0` 的最新动作预测获得最大权重，同时不会影响其他历史动作块的目标时刻对齐逻辑。
+        权重改成 `exp(decay * offset)`，让新预测权重更大
       is_correct: false
       misconception: |-
         当 `decay > 0` 且 `offset >= 0` 时，`math.exp(-decay * offset)` 正是在 `offset = 0`（最新预测）取最大值 $1$，并随 `offset` 增大单调递减；改为正指数会让越陈旧的预测权重越大。
     - id: D
       text: |-
-        第 22 行广播维度错误，应该把 `w.unsqueeze(-1)` 改成 `w.unsqueeze(0)` 再与 `stacked` 相乘求和，否则权重矩阵会沿动作维度错位而非沿历史候选维度加权。
+        把 `w.unsqueeze(-1)` 改为 `w.unsqueeze(0)`
       is_correct: false
       misconception: |-
         `stacked` 的形状为 `(N, action_dim)`，`w` 的形状为 `(N,)`，因此 `w.unsqueeze(-1)` 形状为 `(N, 1)`，恰好沿候选维度 `dim=0` 对每个动作维度独立加权；改成 `(1, N)` 反而会在 `N != action_dim` 时直接触发广播报错。
@@ -1646,7 +1646,7 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    桌面操作任务中，机械臂需要绕过位于中间的障碍物到达后方目标，演示数据中一半轨迹从左侧绕行、另一半轨迹从右侧绕行。如果直接使用确定性 MLP 策略配合 MSE 损失进行拟合，推理时机械臂最可能出现什么行为，原因是什么？
+    左右绕障的示范各一半，起点和目标相同。确定性 MLP 用 MSE 拟合，执行时可能走哪条路？
   options:
     - id: A
       text: |-
@@ -1694,7 +1694,7 @@
   type: single_choice
   difficulty: 2
   stem: |-
-    在 Diffusion Policy 的滚动时域控制（Receding Horizon Control）中，常设置观测历史长度 $T_o$、动作预测长度 $T_p = 16$ 和实际执行长度 $T_a = 8$（即每次预测 16 步动作，只执行前 8 步后重新观测并去噪规划）。相比于设 $T_a = 16$ 或 $T_a = 1$，选择居中的 $T_a = 8$ 主要是在哪两个指标之间做折中？
+    扩散策略每次规划 16 步，只执行前 8 步就重新观测。相比执行 1 步或 16 步，这在权衡什么？
   options:
     - id: A
       text: |-
@@ -1745,7 +1745,7 @@
   type: scenario_diagnosis
   difficulty: 3
   stem: |-
-    某研究团队刚把训练好的 Diffusion Policy（DDPM，训练加噪步数 $K=100$，使用 `[-1, 1]` Min-Max 归一化）部署到真机上。为了压低控制延迟，工程师将推理期去噪步数强行砍到 3 步（仍沿用原始 DDPM 随机采样器而非 DDIM/一致性蒸馏），同时发现新采集的夹爪通道忘了按训练集 `min/max` 反归一化就发给了机器人，但机械臂末端位姿通道却做了反归一化。部署后真机最可能呈现哪组典型异常现象？
+    训练用 100 步 DDPM，动作缩放到 [−1,1]。部署直接把原采样器缩到 3 步，且只有夹爪没反归一化。会出现什么症状？
   options:
     - id: A
       text: |-
@@ -1792,7 +1792,7 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在 RT-2 与 OpenVLA 等早期离散动作 Vision-Language-Action（VLA）模型中，视觉观测、语言指令和机器人连续动作通常是怎样接入同一个自回归 VLM 骨干网络并输出控制的？
+    RT-2、OpenVLA 等离散动作模型如何把图像、指令和连续动作接入同一个自回归模型？
   options:
     - id: A
       text: |-
@@ -1841,7 +1841,7 @@
   type: single_choice
   difficulty: 2
   stem: |-
-    当自回归 VLA 需要预测高频（如 50Hz）长窗口动作块（Action Chunk）时，逐维逐时间步做朴素 bin 量化会产生极长的动作 token 序列并严重拖慢解码。FAST（Frequency-space Action Sequence Tokenization）采用 DCT 频域变换加 BPE 压缩动作序列，其核心数学与物理直觉是什么？
+    50 Hz 动作块逐维量化后很长。FAST 为什么先做离散余弦变换，再用 BPE 压缩？
   options:
     - id: A
       text: |-
@@ -1893,7 +1893,7 @@
   difficulty: 4
   code_language: python
   stem: |-
-    某团队按 $\pi_0$ 的混合架构实现前缀 VLM（图像+语言）、机器人状态 token 以及 Flow Matching 动作块之间的块因果注意力掩码（block-causal mask）。实验输入中 `n_prefix >= 1, n_state >= 1, n_action >= 1` 且 `pad_mask` 全为 `True`。函数单测在 `n_state=0, n_action=0` 的纯前缀场景下完全通过；但在完整训练中，Flow Matching 损失下降到某个非零平台后停滞不前，且真机评测时机器人似乎完全无视相机画面与语言指令，无论目标放在哪里都重复执行几乎相同的盲动作。请找出唯一的代码 Bug：
+    π₀ 风格的块因果掩码中，前缀、状态、动作三段都非空，`pad_mask` 全为真。动作几乎不随图像和指令变化，哪里错了？
   code_snippet: |-
     import torch
 
@@ -1920,25 +1920,25 @@
   options:
     - id: A
       text: |-
-        第 17–18 行的 `ar_mask` 赋值完全多余，应该保持 `ar_mask` 全为 `0`，因为 $\pi_0$ 中所有 prefix、state 与 action token 在训练期间应当互相全双向可见。
+        将 `ar_mask` 全设为零，让三段双向可见
       is_correct: false
       misconception: |-
         若全双向可见，前缀 VLM 的隐藏状态会直接偷看并依赖含噪动作 token，不仅破坏推理时前缀 KV Cache 复用，还会使视觉-语言表征与动作专家耦合退化。
     - id: B
       text: |-
-        第 21 行 `pad_2d` 应该改为逻辑或 `pad_mask[:, :, None] | pad_mask[:, None, :]`，否则有效 token 之间会因为缺少 `|` 掩码连接而无法彼此传递信息。
+        用逻辑或合并行列的有效标记，保留任意一侧有效的位置
       is_correct: false
       misconception: |-
         题目已说明实验中 `pad_mask` 全为 `True`，`pad_2d` 同样全为 `True`；即使有 padding，也必须用 `&` 禁止有效 query 访问 padding key，用 `|` 会让注意力泄漏进 padding 位置。
     - id: C
       text: |-
-        第 19 行 `torch.cumsum` 应该改为沿批量维度 `dim=0` 累加，因为块因果约束需要按 batch 内的样本先后顺序切分前缀、状态与动作块。
+        沿批次维累加块编号，由样本顺序决定可见性
       is_correct: false
       misconception: |-
         每个样本在 batch 内是相互独立的，前缀/状态/动作是在序列长度维度 `dim=1` 上拼接的；沿 `dim=0` 累加会彻底混淆不同样本。
     - id: D
       text: |-
-        第 20 行不等式广播方向写反了，应改为 `cumsum[:, None, :] <= cumsum[:, :, None]`；当前写法让动作 token 无法看到前缀与状态，反而让前缀偷看到了动作 token。
+        把比较方向改为键的块编号不大于查询的块编号
       is_correct: true
       rationale: |-
         `cumsum[:, :, None]` 对应 query `q`，`cumsum[:, None, :]` 对应 key `k`。允许 `q` 关注 `k` 的条件应是 `cumsum[k] <= cumsum[q]`；写反后动作块 (`cumsum=2`) 只能看自身，完全盲于视觉、语言和状态。
@@ -1978,7 +1978,7 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    将基于 Franka 7-DoF 单臂数据预训练的 VLA 模型直接迁移到实验室自研 6-DoF 机械臂或双臂本体上做微调时，最基础的“跨本体动作空间失配（Cross-Embodiment Action Space Mismatch）”问题通常包括哪一类现象？
+    把 7 轴单臂上预训练的 VLA 换到 6 轴臂或双臂上，动作空间可能有哪些不匹配？
   options:
     - id: A
       text: |-
@@ -2027,7 +2027,7 @@
   type: multi_choice
   difficulty: 2
   stem: |-
-    在只有少量（如 50–200 条）真机微调演示数据时，对数十亿参数的预训练 VLA 模型进行微调，经常需要权衡“全参微调 vs LoRA”以及“冻结 vs 解冻视觉编码器”。下列哪些经验判断与工程做法是合理的？（多选）
+    只有 50–200 条真机示范。选择全参微调、LoRA 或冻结视觉编码器时，哪些判断合理？
   options:
     - id: A
       text: |-
@@ -2084,7 +2084,7 @@
   type: scenario_diagnosis
   difficulty: 4
   stem: |-
-    某团队微调了一个仅使用单目固定第三人称 RGB 图像的 VLA 模型来执行“把蓝色积木放进右侧碗里”。在训练时的原相机机位下成功率为 90%；但在新评测中仅将第三人称相机整体向右平移了 15 cm 并略微偏转俯仰角（桌面物体物理位置与语言指令均不变，也没有重新标定外参），模型便频繁去抓桌面上错误的红色积木，或把积木丢在碗的左侧空桌面上，出现典型的空间指代幻觉。最可能的原因与最对症的缓解思路是？
+    只把单目相机右移 15 cm 并略微俯仰，物体和指令没变，VLA 就抓错颜色、放偏位置。该怎样排查和改进？
   options:
     - id: A
       text: |-
@@ -2136,7 +2136,7 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    具身智能系统普遍采用快慢双系统（System 1 / System 2）分层架构，例如让十亿级 VLM 运行在 1–5Hz、轻量级动作策略/伺服控制运行在 50–200Hz。为什么通常不直接让大型自回归 VLM 以 100Hz 闭环直接输出底层关节控制指令？
+    为什么常让 VLM 低频规划、轻量策略高频控制，而不直接用大型自回归 VLM 跑 100 Hz 关节闭环？
   options:
     - id: A
       text: |-
@@ -2186,7 +2186,7 @@
   type: single_choice
   difficulty: 2
   stem: |-
-    在设计 System 2（低频 VLM）向 System 1（高频动作策略）传递信号的接口时，常见三种形式：自然语言子目标（subgoal text）、显式几何关键点/轨迹点（keypoint/affordance）、以及连续隐向量（latent embedding）。关于这三种接口在**可解释性、端到端联合优化能力与对预训练知识的利用**上的权衡，哪项描述最准确？
+    高层向低层传文字、几何关键点或隐向量，在可解释性、联合训练和复用预训练知识上有何区别？
   options:
     - id: A
       text: |-
@@ -2239,7 +2239,7 @@
   type: scenario_diagnosis
   difficulty: 4
   stem: |-
-    某团队采用异步客户端-服务器架构部署 50Hz 的 Action Chunking 策略（每步 20 ms，预测块长 $T_p = 30$ 步）：机器人端一边按 50Hz 消耗旧动作块，一边每隔 10 步向 GPU 服务器异步发送一次观测请求；GPU 推理耗时固定约 200 ms（恰好相当于 10 个控制步）。真机运行时，每当新预测块返回，机器人手臂都会猛烈向后瞬移抽搐一下（回跳到约 10 步前的轨迹位置），随后才重新往前推进。以下哪项是最直接的根因与修复策略？
+    50 Hz 控制每 10 步发一次观测，服务器 200 ms 后返回 30 步动作。每次切换新块都回跳约 10 步，怎么修？
   options:
     - id: A
       text: |-
@@ -2290,7 +2290,7 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    将在 MuJoCo 或 Isaac Gym 等物理仿真器中用 RL 高分训练好的运动控制策略直接迁移到真机上时，往往表现大幅下滑（Reality Gap）。域随机化（Domain Randomization, DR）解决这一问题的核心思想是什么？
+    仿真里学会的步态到了真机就不稳。域随机化想通过什么方式缩小差距？
   options:
     - id: A
       text: |-
@@ -2338,7 +2338,7 @@
   type: scenario_diagnosis
   difficulty: 2
   stem: |-
-    某团队为四足机器人训练 Sim-to-Real 步态策略时，担心真实环境摩擦力和负载未知，于是把地面摩擦随机化拉宽到 $[0.05, 3.0]$、机身额外负载拉到 $[-5\text{ kg}, +30\text{ kg}]$、控制延迟拉到 $[0, 150\text{ ms}]$。结果训练收敛后，机器人在正常干燥木地板（摩擦约 $0.7$、无额外负载、延迟约 $15\text{ ms}$）上虽极少翻倒，但迈步极度保守缓慢、步态僵硬且始终无法达到目标行走速度。最合理的诊断是什么？
+    把摩擦、负载和延迟的随机范围放得很宽后，四足机器人在普通木地板上也走得又慢又僵。这说明什么？
   options:
     - id: A
       text: |-
@@ -2390,35 +2390,35 @@
   type: multi_choice
   difficulty: 3
   stem: |-
-    为了既利用仿真器里丰富的真值物理信息（如精确地面摩擦、真实质心偏移、外力扰动与周围地形高程），又保证部署到真机时仅依赖机载可观测传感器（如 IMU、关节编码器与历史动作），常采用非对称 Actor-Critic（Asymmetric Actor-Critic）或 RMA（Rapid Motor Adaptation）Teacher-Student 蒸馏范式。下列哪些陈述是正确的？（多选）
+    仿真有摩擦、质心和地形真值，真机只有 IMU、编码器和历史动作。非对称 Actor-Critic 和 RMA 能怎么用这些信息？
   options:
     - id: A
       text: |-
-        非对称 Actor-Critic 的标准做法是让部署期运行的 Actor 网络直接读取仿真器特权真值（如精确摩擦系数与外力向量），而仅在训练期使用的 Critic 网络则刻意只接收带噪 IMU 读数。
+        Actor 读取仿真真值，Critic 只看带噪传感器
       is_correct: false
       misconception: |-
         这里恰恰把 Actor 与 Critic 写反了：应该是训练期专属的 Critic 额外读取特权真值以降低价值估计方差，而需要在真机部署的 Actor 只能依赖机载可观测传感器输入。
     - id: B
       text: |-
-        在 RMA 的第一阶段，Teacher 策略利用环境因子编码器 $\mu(e_t)$ 把地面摩擦、质量、外力等特权参数压缩为外在潜向量 $z_t$，与本体状态一起通过 RL 训练出高性能控制策略。
+        第一阶段把特权参数编码为隐向量，和本体状态一起训练策略
       is_correct: true
       rationale: |-
         第一阶段在仿真中特权信息 $e_t$ 直接可得，让 Teacher 策略先针对不同环境动力学学出非保守的最优自适应动作。
     - id: C
       text: |-
-        在 RMA 的第二阶段，冻结 Teacher 主干动作网络，训练一个仅接收近期本体状态-动作历史 $(x_{t-H:t}, a_{t-H:t})$ 的 Adaptation Module 去监督回归特权潜向量 $z_t$（而非从零再做稀疏 RL）。
+        第二阶段用近期状态和动作回归隐向量，冻结教师策略主干
       is_correct: true
       rationale: |-
         历史观测隐含了当前动力学响应特征（如打滑或沉重感）；用监督回归拟合 $z_t$ 训练速度快、方差小，且部署时完全不需要特权传感器。
     - id: D
       text: |-
-        相比纯无记忆的宽范围域随机化策略，RMA 的核心优势在于策略可以在真机运行时在线隐式推断当前环境变化（如突然负重或踩上湿滑地砖），从而避免过度保守退化。
+        根据近期历史推测负载等变化，能减轻无记忆策略的保守性
       is_correct: true
       rationale: |-
         RMA 将“统一最坏情况解”转化为“条件化自适应解”，在线根据真实动力学反馈调整 $z_t$，同时保留敏捷度与强鲁棒性。
     - id: E
       text: |-
-        RMA 在真机部署时必须同时挂载高精度摩擦计和地面压力测力板来实时测量精确 $e_t$，因为第二阶段蒸馏后的 Adaptation Module 只能作为离线评估指标使用。
+        真机还要安装摩擦计和测力板，适应模块只能在离线评测中使用
       is_correct: false
       misconception: |-
         RMA 蒸馏的核心目的正是**彻底摆脱部署期对特权信息 $e_t$ 的依赖**；真机上实时运行的正是只吃本体历史的 Adaptation Module + 冻结的基础动作策略。
@@ -2448,7 +2448,7 @@
   type: single_choice
   difficulty: 1
   stem: |-
-    在真机模仿学习数据采集飞轮中，主从臂（Leader-Follower，如 ALOHA）、VR 手柄遥操作和手持式夹爪（UMI）是三种常见范式。关于它们在**数据采集效率、力觉反馈以及与机器人本体耦合度**上的核心差异，以下哪项概括最准确？
+    主从臂、VR 手柄和手持夹爪（UMI）采集示范时，效率、力反馈和对机器人本体的依赖有何不同？
   options:
     - id: A
       text: |-
@@ -2503,7 +2503,7 @@
   type: scenario_diagnosis
   difficulty: 2
   stem: |-
-    某团队用普通多路 USB 相机（未做硬件同步触发）和 50Hz 关节状态日志录制了一批桌面抓放遥操作数据，并直接按**磁盘写入顺序的帧下标**配对图像与动作，同时未做任何静止停顿帧清洗（操作员每次抓取前平均犹豫停顿 2 秒）。训练出的模仿策略在真机上既经常在物体附近僵死不动，又在高速接近阶段频繁提前闭合夹爪抓空。最贴合这两类症状的联合数据质量问题是？
+    多路 USB 相机和 50 Hz 动作按写盘帧号配对，抓取前约 2 秒的停顿也保留。策略既会僵住又会提前闭爪，先查哪些数据问题？
   options:
     - id: A
       text: |-
@@ -2552,7 +2552,7 @@
   type: multi_choice
   difficulty: 4
   stem: |-
-    在汇报具身操作策略的性能时，团队常结合仿真基准（如 LIBERO、CALVIN）与真机闭环评测。为了避免得出虚高且无法复现的评测结论，下列哪些属于**必须警惕并纠正的闭环评测协议陷阱**？（多选）
+    比较仿真和真机上的操作成功率时，哪些评测做法会让结果虚高或难以复现？
   options:
     - id: A
       text: |-
@@ -2591,3 +2591,1193 @@
     - LIBERO
     - CALVIN
     - Real-World Eval
+
+- id: v3_emb_frames_se3
+  domain_id: embodied_ai
+  primary_node_id: emb_frames_se3
+  type: single_choice
+  difficulty: 4
+  stem: 标定板固定在桌上。机械臂只做平移，用 AX=XB 标定腕部相机。即使平移方向很多，哪个量仍无法确定？
+  options:
+    - id: A
+      text: 相机相对末端的旋转
+      is_correct: false
+      misconception: 不共线的平移向量对可以约束旋转。
+    - id: B
+      text: 每次运动在基座系的方向
+      is_correct: false
+      misconception: 基座系的运动方向可由正运动学读出。
+    - id: C
+      text: 相机相对末端的平移
+      is_correct: true
+      rationale: 纯平移时，两边都加上了同一个未知平移，移项后它消失了。
+    - id: D
+      text: 相机观测到的相对位移
+      is_correct: false
+      misconception: 标定板在相机系的位姿变化可以直接测得。
+  explanation: 纯平移时，两边都加上了同一个未知平移，移项后它消失了。等式只剩两组位移之间的旋转关系；增加平移次数无法找回消掉的量。
+  tags:
+    - 空间几何与运动学
+    - 坐标系变换链与 SE(3) 齐次矩阵
+
+- id: v3_emb_rotations_quat_6d
+  domain_id: embodied_ai
+  primary_node_id: emb_rotations_quat_6d
+  type: single_choice
+  difficulty: 4
+  stem: 预测四元数和标签都是单位向量，内积为 −0.5。忽略符号差异后，两个姿态的最短相对转角是多少？
+  options:
+    - id: A
+      text: 120 度
+      is_correct: true
+      rationale: 最短转角是两倍的 arccos(内积绝对值)。
+    - id: B
+      text: 60 度
+      is_correct: false
+      misconception: 反余弦得到的是物理转角的一半。
+    - id: C
+      text: 240 度
+      is_correct: false
+      misconception: 这是沿较长方向转动的角度。
+    - id: D
+      text: 180 度
+      is_correct: false
+      misconception: 相对旋转半圈时，两个四元数的内积为零。
+  explanation: 最短转角是两倍的 arccos(内积绝对值)。先把内积变成 0.5，得到半角 60 度，再乘二。直接对负内积求反余弦会选到长弧。
+  tags:
+    - 空间几何与运动学
+    - 三维旋转表征与连续性 (Euler / Quat / 6D)
+
+- id: v3_emb_fk_ik_jacobian
+  domain_id: embodied_ai
+  primary_node_id: emb_fk_ik_jacobian
+  type: single_choice
+  difficulty: 3
+  stem: 7 轴臂的 6×7 雅可比 J 满行秩。要在一阶近似下保持末端速度不变，怎样叠加关节避限速度 v？J⁺ 为伪逆。
+  options:
+    - id: A
+      text: 加上 J⁺Jv
+      is_correct: false
+      misconception: 这部分通常改变末端速度，而非保持不动。
+    - id: B
+      text: 加上 (I+J⁺J)v
+      is_correct: false
+      misconception: 相加会放大影响末端运动的分量。
+    - id: C
+      text: 直接加上原始速度 v
+      is_correct: false
+      misconception: 任意关节速度未必位于雅可比的零空间。
+    - id: D
+      text: 加上 (I−J⁺J)v
+      is_correct: true
+      rationale: 把附加速度投到 J 的零空间即可。
+  explanation: 把附加速度投到 J 的零空间即可。左乘 J 后得到 Jv−JJ⁺Jv=0，所以瞬时末端速度不变；走完有限步长后仍需重算雅可比。
+  tags:
+    - 空间几何与运动学
+    - 正逆运动学 (FK/IK) 与雅可比奇异性
+
+- id: v3_emb_action_observation_spaces
+  domain_id: embodied_ai
+  primary_node_id: emb_action_observation_spaces
+  type: single_choice
+  difficulty: 4
+  stem: 夹爪当前绕基座 z 轴正转 90°。策略要求沿工具 x 轴前进 2 cm，控制器却按基座轴解释增量。应发送哪段基座位移？
+  options:
+    - id: A
+      text: 沿 x 正向 2 cm
+      is_correct: false
+      misconception: 直接沿用工具坐标数值，忽略了姿态。
+    - id: B
+      text: 沿 y 正向 2 cm
+      is_correct: true
+      rationale: 位移只乘旋转矩阵，不加工具原点的位置。
+    - id: C
+      text: 沿 y 负向 2 cm
+      is_correct: false
+      misconception: 这是用逆旋转把基座方向转回工具系。
+    - id: D
+      text: 沿 x 负向 2 cm
+      is_correct: false
+      misconception: 需要转半圈才会让两条横轴反向。
+  explanation: 位移只乘旋转矩阵，不加工具原点的位置。按右手定则，绕 z 轴正转四分之一圈会把 x 正向映到 y 正向，长度不变。
+  tags:
+    - 空间几何与运动学
+    - 具身观测与动作空间设计
+
+- id: v3_emb_pd_pid_servo
+  domain_id: embodied_ai
+  primary_node_id: emb_pd_pid_servo
+  type: single_choice
+  difficulty: 4
+  stem: 离散积分器写成 I ← I + Ki·误差，每周期更新，没显式乘时间。控制频率翻倍，要保持每秒积分作用不变，Ki 怎么调？
+  options:
+    - id: A
+      text: 保持原来数值不变
+      is_correct: false
+      misconception: 每秒累加次数翻倍，总积分也会加倍。
+    - id: B
+      text: 改为原来的一半
+      is_correct: true
+      rationale: 固定误差下，每秒积分增量等于更新频率乘 Ki 再乘误差。
+    - id: C
+      text: 改为原来的两倍
+      is_correct: false
+      misconception: 次数和单次增量同时翻倍会让总量变成四倍。
+    - id: D
+      text: 改为原来的四分之一
+      is_correct: false
+      misconception: 抵消两倍更新频率只需除以二。
+  explanation: 固定误差下，每秒积分增量等于更新频率乘 Ki 再乘误差。这里的 Ki 已包含采样周期；如果代码显式乘了周期，连续时间增益就不必跟着改。
+  tags:
+    - 底层控制与物理交互
+    - 关节伺服与 PD/PID 控制环
+
+- id: v3_emb_impedance_contact
+  domain_id: embodied_ai
+  primary_node_id: emb_impedance_contact
+  type: single_choice
+  difficulty: 3
+  stem: 擦桌子时想沿桌面保持轨迹，法向遇到小凸起时又不希望接触力猛增。哪种刚度分配合适？
+  options:
+    - id: A
+      text: 切向低，法向高
+      is_correct: false
+      misconception: 会放大法向误差引起的力，还会降低路径跟踪精度。
+    - id: B
+      text: 切向和法向都高
+      is_correct: false
+      misconception: 遇到凸起时，法向力仍会明显增大。
+    - id: C
+      text: 切向和法向都低
+      is_correct: false
+      misconception: 能减弱碰撞，但容易被切向摩擦拖离轨迹。
+    - id: D
+      text: 切向高，法向低
+      is_correct: true
+      rationale: 同样的位移误差下，刚度越高，恢复力越大。
+  explanation: 同样的位移误差下，刚度越高，恢复力越大。在接触坐标系中把两个方向分开，切向负责跟踪，法向留出适应表面起伏的余量。
+  tags:
+    - 底层控制与物理交互
+    - 接触动力学与柔顺/阻抗控制
+
+- id: v3_emb_locomotion_mpc_wbc
+  domain_id: embodied_ai
+  primary_node_id: emb_locomotion_mpc_wbc
+  type: single_choice
+  difficulty: 4
+  stem: 足端法向力 100 N，摩擦系数 0.5。规划给两个正交切向各 40 N。按圆形库仑摩擦锥，接触力可行吗？
+  options:
+    - id: A
+      text: 不可行，切向合力约 57 N
+      is_correct: true
+      rationale: 摩擦锥约束的是切向力向量的长度，上限是 0.5×100=50 N。
+    - id: B
+      text: 可行，两个分量都小于 50 N
+      is_correct: false
+      misconception: 逐轴限幅得到的方形区域会包含圆外的点。
+    - id: C
+      text: 可行，切向合力小于 100 N
+      is_correct: false
+      misconception: 摩擦上限还要乘上摩擦系数。
+    - id: D
+      text: 不可行，切向合力为 80 N
+      is_correct: false
+      misconception: 正交分量应按平方和开根号，不能直接相加。
+  explanation: 摩擦锥约束的是切向力向量的长度，上限是 0.5×100=50 N。两个 40 N 合成约 56.6 N，逐轴检查会漏掉这种对角方向的越界。
+  tags:
+    - 底层控制与物理交互
+    - 足式/全身运动控制基础 (MPC / WBC)
+
+- id: v3_emb_3d_spatial_perception
+  domain_id: embodied_ai
+  primary_node_id: emb_3d_spatial_perception
+  type: single_choice
+  difficulty: 4
+  stem: 原图主点为 (320,240)，焦距为 (600,600)。先从左侧裁掉 80 像素、顶部裁掉 40 像素，再等比缩小一半。忽略半像素偏移，新主点在哪？
+  options:
+    - id: A
+      text: (160,120)
+      is_correct: false
+      misconception: 只做了缩放，没扣掉裁剪导致的原点偏移。
+    - id: B
+      text: (240,200)
+      is_correct: false
+      misconception: 这是裁剪后的坐标，还没有缩放。
+    - id: C
+      text: (120,100)
+      is_correct: true
+      rationale: 先换原点，再换尺度。
+    - id: D
+      text: (80,80)
+      is_correct: false
+      misconception: 先缩放再减原始偏移会混用两种像素单位。
+  explanation: 先换原点，再换尺度。主点在裁剪图里是 (320−80,240−40)，缩放后两项再分别除以二。焦距只受缩放影响，不受平移影响。
+  tags:
+    - 三维感知与空间表征
+    - 具身三维感知与空间表征
+
+- id: v3_emb_bc_dagger_shift
+  domain_id: embodied_ai
+  primary_node_id: emb_bc_dagger_shift
+  type: single_choice
+  difficulty: 4
+  stem: 纠偏数据只在操作员接管时记录。策略在接管片段上误差下降，完整任务成功率却没变。先补哪项对照，才能判断改进是否只发生在接管之后？
+  options:
+    - id: A
+      text: 只在接管片段上统计每个关节的验证误差
+      is_correct: false
+      misconception: 仍然只观察被筛选出的状态，缺少接管前的表现。
+    - id: B
+      text: 只比较成功演示中每步动作的预测误差
+      is_correct: false
+      misconception: 成功样本排除了首次偏离后未恢复的轨迹。
+    - id: C
+      text: 同一起点集分开统计首次接管率和接管后恢复率
+      is_correct: true
+      rationale: 首次接管率衡量策略多常进入困境，恢复率衡量进入后能否回来。
+    - id: D
+      text: 把接管前后的所有帧混在一起求平均误差
+      is_correct: false
+      misconception: 混合平均会掩盖两个阶段相反的变化。
+  explanation: 首次接管率衡量策略多常进入困境，恢复率衡量进入后能否回来。固定起点和接管规则，把接管后的恢复交回被测策略，才能区分预防偏离与事后纠偏。
+  tags:
+    - 模仿学习与生成式策略
+    - 行为克隆 (BC) 复合误差与交互纠偏
+
+- id: v3_emb_act_chunking_cvae
+  domain_id: embodied_ai
+  primary_node_id: emb_act_chunking_cvae
+  type: single_choice
+  difficulty: 4
+  stem: ACT 每步预测未来 4 步，包含当前步。时刻 9 的集成结果里，最早还能用哪一时刻发出的动作块？
+  options:
+    - id: A
+      text: 时刻 6
+      is_correct: true
+      rationale: 时刻 t 发出的块覆盖 t 到 t+3。
+    - id: B
+      text: 时刻 5
+      is_correct: false
+      misconception: 从第五步开始的四个动作只覆盖到第八步。
+    - id: C
+      text: 时刻 7
+      is_correct: false
+      misconception: 第七步发出的块可用，但还有一个更早的块可用。
+    - id: D
+      text: 时刻 9
+      is_correct: false
+      misconception: 只用最新块相当于没有做跨块集成。
+  explanation: 时刻 t 发出的块覆盖 t 到 t+3。让最后一步恰好落在时刻 9，得到 t=6；参与集成的四个块分别取下标 3、2、1、0。
+  tags:
+    - 模仿学习与生成式策略
+    - ACT 动作分块与时序集成
+
+- id: v3_emb_diffusion_flow_policy
+  domain_id: embodied_ai
+  primary_node_id: emb_diffusion_flow_policy
+  type: single_choice
+  difficulty: 4
+  stem: 同一观测下有左右两条可行绕障轨迹。采样得到的整块动作都能绕过障碍，执行时却在两侧来回切换。哪个对照最能检验重规划时换了模式？
+  options:
+    - id: A
+      text: 比较两种采样器每秒能生成多少动作块
+      is_correct: false
+      misconception: 吞吐量不能说明连续两次选择的路线是否一致。
+    - id: B
+      text: 比较训练集左右绕行轨迹的总数
+      is_correct: false
+      misconception: 数据占比不能描述执行时相邻计划的切换。
+    - id: C
+      text: 逐帧计算所有测试轨迹的平均横向位移
+      is_correct: false
+      misconception: 左右抵消后无法区分平稳绕行和来回切换。
+    - id: D
+      text: 跟踪相邻计划重叠时段的绕行方向
+      is_correct: true
+      rationale: 先把相邻动作块对齐到同一段未来时间，再比较它们计划从哪侧绕行。
+  explanation: 先把相邻动作块对齐到同一段未来时间，再比较它们计划从哪侧绕行。若换向恰好发生在重规划边界，就能把跨块切换和块内抖动区分开。
+  tags:
+    - 模仿学习与生成式策略
+    - 扩散策略与流匹配动作头
+
+- id: v3_emb_vla_token_arch
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_token_arch
+  type: single_choice
+  difficulty: 3
+  stem: 自回归 VLA 每步输出 7 个动作 token。解码器每秒生成 140 个 token，每步另需 10 ms 编码，串行且不分块。最高控制频率约多少？
+  options:
+    - id: A
+      text: 20.0 Hz
+      is_correct: false
+      misconception: 只算了生成动作的时间，漏掉了编码。
+    - id: B
+      text: 16.7 Hz
+      is_correct: true
+      rationale: 生成动作耗时 7÷140 秒，也就是 50 ms。
+    - id: C
+      text: 14.0 Hz
+      is_correct: false
+      misconception: 每步的固定开销是时间，不能用吞吐量直接除以毫秒数。
+    - id: D
+      text: 100.0 Hz
+      is_correct: false
+      misconception: 这只计算了每步图像编码的耗时。
+  explanation: 生成动作耗时 7÷140 秒，也就是 50 ms。串行执行还要加上 10 ms 编码，每步共 60 ms，取倒数得到约 16.7 Hz。
+  tags:
+    - VLA、快慢系统与数据飞轮
+    - VLA 离散与连续架构演进 (RT-2 / OpenVLA / π0)
+
+- id: v3_emb_vla_finetune_grounding
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_finetune_grounding
+  type: single_choice
+  difficulty: 3
+  stem: 数据里红杯总在左、蓝杯总在右。如何检验“拿红杯”学到的是颜色，而不是固定的抓取位置？
+  options:
+    - id: A
+      text: 更换桌布颜色，其他条件不变
+      is_correct: false
+      misconception: 这测的是背景变化，颜色和位置仍绑定。
+    - id: B
+      text: 交换杯子位置，指令保持不变
+      is_correct: true
+      rationale: 让按位置和按颜色两种策略给出不同动作，结果才有判别力。
+    - id: C
+      text: 对原场景重复测试，收集更多成功样本
+      is_correct: false
+      misconception: 更多相同布局不能解除颜色和位置的相关性。
+    - id: D
+      text: 换成蓝杯指令并把蓝杯移到左边
+      is_correct: false
+      misconception: 按颜色和固定向左两种策略都会成功。
+  explanation: 让按位置和按颜色两种策略给出不同动作，结果才有判别力。交换位置后，仍向左抓会拿到蓝杯；跟随红杯则需要向右抓。
+  tags:
+    - VLA、快慢系统与数据飞轮
+    - VLA 微调与空间语义接地
+
+- id: v3_emb_sys12_async_control
+  domain_id: embodied_ai
+  primary_node_id: emb_sys12_async_control
+  type: single_choice
+  difficulty: 3
+  stem: 高层每 200 ms 发一次子目标，消息可能乱序。低层已执行编号 18，又收到编号 17。怎样避免目标回退，同时允许重启后从零编号？
+  options:
+    - id: A
+      text: 按到达时间采用最新收到的目标
+      is_correct: false
+      misconception: 到达晚可能只是传输慢，不代表生成时间更晚。
+    - id: B
+      text: 跨重启只接受比历史最大编号更大的消息
+      is_correct: false
+      misconception: 新会话从零开始的合法指令会被一直丢弃。
+    - id: C
+      text: 对最近两条消息的目标位置求平均
+      is_correct: false
+      misconception: 混合旧目标会把已经过时的意图带回控制环。
+    - id: D
+      text: 按会话和序号过滤旧消息
+      is_correct: true
+      rationale: 先确认当前会话，再比较同一会话中的递增序号。
+  explanation: 先确认当前会话，再比较同一会话中的递增序号。换会话时通过显式握手更新标识，丢弃旧会话迟到的包；这样重启后可以安全地重新计数。
+  tags:
+    - VLA、快慢系统与数据飞轮
+    - 快慢双系统 (System 1/2) 与异步控制拼接
+
+- id: v3_emb_sim2real_dr_rma
+  domain_id: embodied_ai
+  primary_node_id: emb_sim2real_dr_rma
+  type: single_choice
+  difficulty: 4
+  stem: 策略只在真机高速换向时失稳。仿真能回放同一串动作。怎样单独检验“延迟建模不足”这一解释？
+  options:
+    - id: A
+      text: 只替换成实测延迟序列，比较换向误差
+      is_correct: true
+      rationale: 固定初始条件、动力学和动作序列，用实测时延替换原有时延，比较换向窗口内的跟踪误差。
+    - id: B
+      text: 同时扩大摩擦、质量和延迟的随机化范围
+      is_correct: false
+      misconception: 多个因素一起改，无法分清哪项造成差异。
+    - id: C
+      text: 把动作回放速度降低一半，再看是否失稳
+      is_correct: false
+      misconception: 慢放改变了运动频谱和动力学负载。
+    - id: D
+      text: 用更多种子重训后只看平均回报的变化
+      is_correct: false
+      misconception: 平均回报不能隔离延迟对换向瞬间的影响。
+  explanation: 固定初始条件、动力学和动作序列，用实测时延替换原有时延，比较换向窗口内的跟踪误差。能重现现象支持这一解释，但不能排除其他原因。
+  tags:
+    - VLA、快慢系统与数据飞轮
+    - Sim-to-Real 迁移、域随机化与特权蒸馏
+
+- id: v3_emb_teleop_data_flywheel
+  domain_id: embodied_ai
+  primary_node_id: emb_teleop_data_flywheel
+  type: single_choice
+  difficulty: 3
+  stem: 连续遥操作轨迹切成 16 帧窗口，步长为 1。随机按窗口划分训练和验证集，验证误差很低。想测对新演示的泛化，应怎样重划？
+  options:
+    - id: A
+      text: 把所有窗口充分打乱，再按比例划分
+      is_correct: false
+      misconception: 打乱顺序无法消除相邻窗口共享的帧。
+    - id: B
+      text: 把窗口长度缩短一半，仍随机按窗口划分
+      is_correct: false
+      misconception: 较短的滑窗仍然会共享大量相邻帧。
+    - id: C
+      text: 先按完整演示划分，再分别切窗
+      is_correct: true
+      rationale: 相邻窗口有 15 帧相同。
+    - id: D
+      text: 分别对训练和验证窗口做不同的颜色增强
+      is_correct: false
+      misconception: 增强外观并没有隔离相同轨迹的动作标签。
+  explanation: 相邻窗口有 15 帧相同。按窗口随机划分，验证集可能几乎是训练集的拷贝。按演示分组后再切窗，才能测出对未见轨迹的泛化。
+  tags:
+    - VLA、快慢系统与数据飞轮
+    - 遥操作采集、数据清洗与评测基准
+
+- id: v4_emb_frames_se3
+  domain_id: embodied_ai
+  primary_node_id: emb_frames_se3
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 把相机系两点转到基座系后再相减，得到夹爪要移动的向量。若改成先在相机系相减，要如何转换这个差向量？
+  options:
+    - id: A
+      text: 乘旋转再加平移
+      is_correct: false
+      misconception: 把差向量当成点，额外叠加了基座原点到相机原点的位移。
+    - id: B
+      text: 只乘相机到基座的旋转
+      is_correct: true
+      rationale: 两点相减时，同一个平移项被抵消，只需旋转差向量。
+    - id: C
+      text: 只乘基座到相机的旋转
+      is_correct: false
+      misconception: 把变换方向用反了，结果没有按要求从相机系转到基座系。
+    - id: D
+      text: 加相机到基座的平移
+      is_correct: false
+      misconception: 换原点不改变向量，但仍需旋转才能改变分量所用的坐标轴。
+  explanation: 点变换由旋转和平移组成，同一个变换作用于两点后相减，平移项恰好抵消。先在相机系求差得到的是带方向的位移，不是一个以相机原点为基准的位置。用齐次形式表示时，它的末位应是零。
+  tags:
+    - 方向向量
+
+- id: v4_emb_rotations_quat_6d
+  domain_id: embodied_ai
+  primary_node_id: emb_rotations_quat_6d
+  difficulty: 3
+  type: single_choice
+  stem: 6D 旋转解码用标准正交化，首向量为 x，第二向量从 x+εy 换成 x+εz。x、y、z 是三个正交单位轴，ε>0。忽略数值误差，姿态相差多少？
+  options:
+    - id: A
+      text: 约 ε 弧度
+      is_correct: false
+      misconception: 把原始向量的变化量直接当成了正交化和归一化后的转角。
+    - id: B
+      text: 精确相差 0°
+      is_correct: false
+      misconception: 只看到了首轴固定，忽略了第二轴可以绕首轴旋转。
+    - id: C
+      text: 精确相差 180°
+      is_correct: false
+      misconception: 两个正交化后的方向是垂直而非反向，不会产生半周转动。
+    - id: D
+      text: 精确相差 90°
+      is_correct: true
+      rationale: 去除沿 x 的分量后，归一化分别得到 y 轴与 z 轴。
+  explanation: 两组输入虽然很接近，但第二向量沿首轴的分量会被完全减掉。留下的残差分别指向 y 和 z，归一化后都是单位长度，所以得到绕同一首轴相差四分之一周的姿态。这也解释了为什么两向量近共线时，小扰动可能改变解码结果。
+  tags:
+    - 近共线
+
+- id: v4_emb_fk_ik_jacobian
+  domain_id: embodied_ai
+  primary_node_id: emb_fk_ik_jacobian
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 两份基座系雅可比的第 4 列线速度向量互为相反数，其余列也有非零分量。怎样用已验证的正运动学单独检查第 4 列？
+  options:
+    - id: A
+      text: 只对第 4 轴做小幅正反扰动
+      is_correct: true
+      rationale: 用基座系末端位置的有符号中心差分近似该列。
+    - id: B
+      text: 对所有轴做同向等量扰动
+      is_correct: false
+      misconception: 计算得到的是各列按同一权重相加，不是第 4 列。
+    - id: C
+      text: 扰动第 4 轴后比位置误差范数
+      is_correct: false
+      misconception: 范数不保留方向，无法区分数值相反的两个候选。
+    - id: D
+      text: 沿第 4 列扰动末端期望位置
+      is_correct: false
+      misconception: 期望位置变化并不是正运动学对单个关节的偏导。
+  explanation: 雅可比的这一列描述只有第 4 个关节转动时，末端位置的瞬时变化。固定其余关节，读取正负小扰动后的基座系位置，并把有符号位置差除以两次关节读数之差，便可直接比对这一列的方向。
+  tags:
+    - 雅可比有限差分
+
+- id: v4_emb_action_observation_spaces
+  domain_id: embodied_ai
+  primary_node_id: emb_action_observation_spaces
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 执行器固定延迟两拍，按顺序执行命令。两次试验当前图像和物理状态相同，接下来两拍的运动却不同。策略需要补充什么信息？
+  options:
+    - id: A
+      text: 追加当前测得的关节速度
+      is_correct: false
+      misconception: 速度已在相同的物理状态中，不包含还没施加的命令。
+    - id: B
+      text: 追加上一次执行完成的命令
+      is_correct: false
+      misconception: 已完成的命令不能确定未来两拍待执行的内容。
+    - id: C
+      text: 追加待执行命令及其顺序
+      is_correct: true
+      rationale: 这两条命令会先于新动作执行，使策略能预测过渡。
+    - id: D
+      text: 追加控制周期和两拍延迟量
+      is_correct: false
+      misconception: 延迟长度说明要等多久，却没有给出期间会执行的动作。
+  explanation: 有固定延迟时，预测后续状态不只需要当前物理状态，还需要知道哪些命令已经发送但尚未生效。动作队列内容和顺序可能不同，即使图像、位置和速度完全一样，接下来两拍的作用仍然不同。
+  tags:
+    - 动作延迟
+
+- id: v4_emb_pd_pid_servo
+  domain_id: embodied_ai
+  primary_node_id: emb_pd_pid_servo
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 关节位置目标长时间不可达，电机输出持续打满。目标回到可达范围后，位置误差已反号，积分项却仍很大。要保留积分消除静差，先改什么？
+  options:
+    - id: A
+      text: 对微分项做低通滤波
+      is_correct: false
+      misconception: 微分滤波针对速度噪声，不能清除限幅期间积累的积分。
+    - id: B
+      text: 提高比例环节的增益
+      is_correct: false
+      misconception: 比例输出虽随误差反向，但更大的比例增益不抑制积分累积。
+    - id: C
+      text: 对位置指令做斜坡插值
+      is_correct: false
+      misconception: 斜坡会放慢目标变化，不能处理持续不可达时的积分累积。
+    - id: D
+      text: 给积分环节加抗饱和逻辑
+      is_correct: true
+      rationale: 限幅时抑制会加深饱和的积分，并允许反向误差帮助退饱和。
+  explanation: 限幅时增大同向控制量已不能让关节更快纠偏，但若积分照常更新，控制器会继续积累一个执行器实现不了的指令。让积分在造成饱和的方向上暂停，或依据限幅差回算，可缓解目标恢复后仍长时间打满的问题。
+  tags:
+    - 积分饱和
+
+- id: v4_emb_impedance_contact
+  domain_id: embodied_ai
+  primary_node_id: emb_impedance_contact
+  difficulty: 2
+  type: single_choice
+  stem: 机械臂缓慢压刚性测力板，静止后，法向力等于虚拟刚度乘以目标越过板面的距离。刚度为 500 N/m，现越过 8 mm。想得到 3 N，只改目标应怎样调？
+  options:
+    - id: A
+      text: 朝板面外侧退 6 mm
+      is_correct: false
+      misconception: 退六毫米后只剩两毫米压入量，静态力会降到一牛。
+    - id: B
+      text: 朝板面内侧进 2 mm
+      is_correct: false
+      misconception: 从八毫米增到十毫米，静态力反而升到五牛。
+    - id: C
+      text: 朝板面外侧退 2 mm
+      is_correct: true
+      rationale: 目标越过板面的距离变成六毫米，对应三牛静态力。
+    - id: D
+      text: 朝板面内侧进 6 mm
+      is_correct: false
+      misconception: 把所需的六毫米误当成了要在当前目标上追加的距离。
+  explanation: 刚性板固定了实际接触位置。静止时速度为零，阻尼不贡献稳态力，因此力等于法向刚度乘以虚拟压入量。三牛对应六毫米，当前目标在板内八毫米，沿板外方向退两毫米即可把静态力降到目标值。
+  tags:
+    - 法向虚拟弹簧
+
+- id: v4_emb_locomotion_mpc_wbc
+  domain_id: embodied_ai
+  primary_node_id: emb_locomotion_mpc_wbc
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 四足机器人迈步，传感器已确认某脚离地，但全身控制还把它当成固定支撑脚，并分配地面反力。接触模式应怎么更新？
+  options:
+    - id: A
+      text: 保留固定约束，减小该脚的摩擦系数
+      is_correct: false
+      misconception: 降低摩擦减小切向力上限，不会取消法向支撑或固定约束。
+    - id: B
+      text: 取消该脚接触和反力，改跟踪摆动轨迹
+      is_correct: true
+      rationale: 离地脚不参与地面反力分配，改用摆动任务跟踪轨迹。
+    - id: C
+      text: 保留反力分配，提高摆动跟踪权重
+      is_correct: false
+      misconception: 调整优化权重不会让悬空的脚实际获得地面反力。
+    - id: D
+      text: 撤掉固定约束，但保留法向反力
+      is_correct: false
+      misconception: 悬空脚不能靠地面提供法向力，优化结果仍不可执行。
+  explanation: 脚离地后没有地面反力，也不再满足贴地支撑时的固定位置条件。全身控制应取消该脚的固定接触约束和接触力变量或把后者置零，转用摆动任务；机身的支撑与平衡只能由实际着地的脚承担。
+  tags:
+    - 接触模式切换
+
+- id: v4_emb_3d_spatial_perception
+  domain_id: embodied_ai
+  primary_node_id: emb_3d_spatial_perception
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 腕部相机观测静止靶点。要分离固定外参误差和时钟错位，怎样采集数据才能提取误差中随运动方向反转的部分？
+  options:
+    - id: A
+      text: 以相反速度经过同一位姿，比较有符号偏差
+      is_correct: true
+      rationale: 同一位姿下外参误差不随速度反向，时钟错位引起的偏差一阶上会反向。
+    - id: B
+      text: 按同一方向重复多次，比较偏差的方差
+      is_correct: false
+      misconception: 稳定时钟偏移与固定外参偏差都可造成稳定的偏移。
+    - id: C
+      text: 扩大运动经过的工作区，比较误差均值
+      is_correct: false
+      misconception: 姿态和速度同时变化，均值不能独立归因到外参或时钟。
+    - id: D
+      text: 在同一姿态静止重拍，提高点云平均精度
+      is_correct: false
+      misconception: 静止时对固定时钟差几乎不敏感，无法比较两种误差随运动的变化。
+  explanation: 经过同一位姿时，相机和靶点的几何关系相同，固定外参误差的贡献也应相同。若两次用大小相同、方向相反的速度过点，时间差会在两次分别取到位姿前方和后方的记录。两条有符号误差的差异能检出这种随速度反向的分量。
+  tags:
+    - 时间对齐诊断
+
+- id: v4_emb_bc_dagger_shift
+  domain_id: embodied_ai
+  primary_node_id: emb_bc_dagger_shift
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 模仿策略过窄门常撞侧边。保持观察正常，从专家经过的居中位姿接管，或从示范未覆盖但专家能纠回的小偏移位姿接管。什么结果最支持闭环分布偏移？
+  options:
+    - id: A
+      text: 策略在两组都失败，且专家两组都通过
+      is_correct: false
+      misconception: 连专家常见位姿也失败，不能把问题集中到未覆盖状态。
+    - id: B
+      text: 策略和专家在偏移组的撞门率同样高
+      is_correct: false
+      misconception: 偏移初态本身可能不可恢复，不支持策略独有的失效。
+    - id: C
+      text: 策略居中多能通过，偏移时却常撞门
+      is_correct: true
+      rationale: 邻近的可恢复状态一旦离开示范覆盖，策略就明显退化。
+    - id: D
+      text: 策略两组都通过，但偏移组耗时较长
+      is_correct: false
+      misconception: 用时增加说明需要纠偏，并不能解释观察到的频繁撞门。
+  explanation: 让策略分别从专家常见位姿和小偏移位姿开始，把经过窄门之前的误差留在对照之外。专家能从两组通过，说明偏移不等于任务无解。如果策略主要在未见偏移上失败，就有证据表明闭环运行到示范分布之外时缺少恢复能力。
+  tags:
+    - 偏移恢复对照
+
+- id: v4_emb_act_chunking_cvae
+  domain_id: embodied_ai
+  primary_node_id: emb_act_chunking_cvae
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: ACT 的时序集成在障碍前偶尔撞柱。日志显示对齐后的候选动作块各自都能独立绕开，既有左绕也有右绕。保持集成机制不变，哪个对照最能检验混合绕行方向所致？
+  options:
+    - id: A
+      text: 保留原候选动作块，将集成的权重调均匀
+      is_correct: false
+      misconception: 仍然可能混合两种绕行方向，还改变了原来的权重。
+    - id: B
+      text: 按原权重对照同侧块混合与跨侧块混合
+      is_correct: true
+      rationale: 配平块数与时效，主要改变集成是否把两种绕行模式混在一起。
+    - id: C
+      text: 关掉时序集成，只执行最新一段动作
+      is_correct: false
+      misconception: 同时去掉了跨侧混合与时序平滑，难判定是哪一项在起作用。
+    - id: D
+      text: 统一缩短预测块，不改变更新周期
+      is_correct: false
+      misconception: 块更短会改变可用候选及预测范围，不能隔离绕行模式的影响。
+  explanation: 正确对齐时间并不保证动作可以平均，因为从障碍物两侧通过的轨迹属于不同模式。可在同一起始状态下匹配块数、时效及权重，对比同侧与跨侧混合后的轨迹和碰撞率。若主要是跨侧混合撞柱，就能把问题缩小到跨模式取平均。
+  tags:
+    - 跨模式时序集成
+
+- id: v4_emb_diffusion_flow_policy
+  domain_id: embodied_ai
+  primary_node_id: emb_diffusion_flow_policy
+  difficulty: 2
+  type: single_choice
+  stem: 动作流匹配头以 t=0 为噪声、t=1 为示范动作。推理从 x=−0.2 开始，预测起点速度为 0.8。步长取 0.25，第一次显式欧拉更新后 x 是多少？
+  options:
+    - id: A
+      text: 更新到 −0.40
+      is_correct: false
+      misconception: 把积分方向写反了，实际是从噪声端向数据端增大时间。
+    - id: B
+      text: 更新到 0.60
+      is_correct: false
+      misconception: 直接加了整单位时间的速度，漏乘了四分之一的实际步长。
+    - id: C
+      text: 更新到 0.20
+      is_correct: false
+      misconception: 只算出了本步位移，忘记把位移加回原起点。
+    - id: D
+      text: 更新到 0.00
+      is_correct: true
+      rationale: 本步位移为 0.20，加到 −0.20 后得到零。
+  explanation: 显式欧拉用当前时刻的模型速度乘时间步长，得到要加在当前动作变量上的增量。题中的时间约定要求从零向一积分，因此步长是正的。速度乘以四分之一得到正向增量零点二，恰好抵消负零点二的起点。
+  tags:
+    - 流匹配积分
+
+- id: v4_emb_vla_token_arch
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_token_arch
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 离散 VLA 用等宽分箱和箱中心解码。两幅图像分别要求相差 2 mm 的位移，视觉表征可区分，但监督动作被编码成同一 token。要保留离散动作头，先改哪里？
+  options:
+    - id: A
+      text: 细化该动作维度的分箱后重训
+      is_correct: true
+      rationale: 先让两条监督动作落入不同分箱，再训练模型区分对应 token。
+    - id: B
+      text: 加深解码器但保留现有动作词表
+      is_correct: false
+      misconception: 模型可提升预测能力，却仍只能输出原有箱中心。
+    - id: C
+      text: 提高图像分辨率但保留原动作编码
+      is_correct: false
+      misconception: 视觉输入已经可区分，原标签相同才是题中的瓶颈。
+    - id: D
+      text: 每次解码增加同一固定动作偏置
+      is_correct: false
+      misconception: 固定偏置对两个并到同一 token 的动作起同样作用。
+  explanation: 问题出在动作标签的分辨率：视觉已经能区分两个输入，但训练时两条目标被合并成一个离散类别，解码又固定取同一箱中心。在不放弃离散头的前提下，应细化相关维度的量化并用新的动作标签训练。
+  tags:
+    - 动作量化分辨率
+
+- id: v4_emb_vla_finetune_grounding
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_finetune_grounding
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 微调后的 VLA 接到“先开盖，再放入”时常伸向盒子却不先开盖。想分辨它是不擅长理解步骤顺序，还是开盖技能本身没学会，先做哪个对照？
+  options:
+    - id: A
+      text: 把原长指令换个说法，再比较整轮成功率
+      is_correct: false
+      misconception: 可查措辞敏感性，却没有测开盖技能能否单独完成。
+    - id: B
+      text: 在同样闭盖初态下，只发开盖指令
+      is_correct: true
+      rationale: 能把开盖执行从组合指令的阶段选择中拆出来直接测。
+    - id: C
+      text: 把盒盖预先打开，再发同一句长指令
+      is_correct: false
+      misconception: 把开盖动作需求消除了，成功也不能说明会开盖。
+    - id: D
+      text: 在相同闭盖初态下，只检查放入动作
+      is_correct: false
+      misconception: 测到的是另一项子技能，不能定位首个动作缺失的原因。
+  explanation: 从同样的闭盖初态只要求开盖，并以盖子是否打开作为成功标准，能测出该技能在没有顺序要求时是否可用。若单项成功而组合失败，优先查复合指令理解或阶段选择；若单项也失败，应先查开盖的指令接地和动作执行。
+  tags:
+    - 语言子技能对照
+
+- id: v4_emb_sys12_async_control
+  domain_id: embodied_ai
+  primary_node_id: emb_sys12_async_control
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 快慢双系统中，高层任务进程偶尔失联，低层传感正常，但最后指令是持续推物体。低层可以本地停稳。接口如何避免失联后沿用指令而一直推？
+  options:
+    - id: A
+      text: 让低层提高频率重读最近的高层命令
+      is_correct: false
+      misconception: 重读只会更频繁执行旧命令，不能检测上游是否还活着。
+    - id: B
+      text: 让高层给每条指令附上递增编号
+      is_correct: false
+      misconception: 编号比较可以拒收乱序消息，但不能让当前指令过期。
+    - id: C
+      text: 用本地计时设续期时限，过期就停稳
+      is_correct: true
+      rationale: 高层不续期后即使没有新消息，低层也会执行已定义的退出动作。
+    - id: D
+      text: 让低层仅在传感失帧时暂停动作
+      is_correct: false
+      misconception: 题中传感仍正常，用该条件检测不到高层的失联。
+  explanation: 异步两层可能独立失效，所以低层仍收到传感数据并不代表高层还在授权持续动作。让持续命令经过限时续期，由低层在本地检查到期，失联时无需等待网络消息便可按约定停稳。编号可拒绝乱序命令，但不能检测静默。
+  tags:
+    - 指令有效期
+
+- id: v4_emb_sim2real_dr_rma
+  domain_id: embodied_ai
+  primary_node_id: emb_sim2real_dr_rma
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 用相同指令和负载做开环升速回放，真机电机驱动器报电流限幅、输出不再增加；仿真输出仍在升。也已对齐质量和齿比。做域随机化前，先补哪项？
+  options:
+    - id: A
+      text: 让仿真执行器复现实测的输出限幅
+      is_correct: true
+      rationale: 先让模型具备已确认的执行器饱和机制，再考虑参数变化。
+    - id: B
+      text: 给仿真传感器增加更宽的噪声范围
+      is_correct: false
+      misconception: 传感噪声不能提供日志显示的驱动器输出上限。
+    - id: C
+      text: 给仿真接触面增加更大的摩擦系数
+      is_correct: false
+      misconception: 改接触只能改变负载效应，无法补上执行器限幅机制。
+    - id: D
+      text: 把仿真关节位置增益进一步调高
+      is_correct: false
+      misconception: 提高增益改变响应，却不会让执行器在该电流处饱和。
+  explanation: 回放已经定位到驱动器的可用输出上限，而不是笼统的轨迹差异。先根据实测驱动器特性补上仿真执行器的限幅，再比较同输入下的输出平台和运动响应。若仿真没有这种机制，仅增大其他参数的随机范围不足以复现它。
+  tags:
+    - 执行器饱和迁移
+
+- id: v4_emb_teleop_data_flywheel
+  domain_id: embodied_ai
+  primary_node_id: emb_teleop_data_flywheel
+  difficulty: 2
+  type: single_choice
+  stem: 真机评测只统计完整录像。策略甲有时在任务完成前让系统崩溃，只留下半段录像。要估计每次有效启动的成功概率，应怎样计分？
+  options:
+    - id: A
+      text: 只统计录像完整且可判定的试验
+      is_correct: false
+      misconception: 这是完整记录条件下的成功率，会排掉部分系统失效。
+    - id: B
+      text: 允许崩溃后补跑，用补跑结果填入
+      is_correct: false
+      misconception: 补跑把一次启动改成多次机会，混淆了计分单位。
+    - id: C
+      text: 把崩溃单列，但仍从成功率分母中扣除
+      is_correct: false
+      misconception: 单列提高透明度，却没有把崩溃纳入一次启动的结果。
+    - id: D
+      text: 按所有有效启动计，系统崩溃算失败
+      is_correct: true
+      rationale: 被测系统崩溃是运行结果之一，即便没有完整录像也应计入。
+  explanation: 分母取所有按协议有效启动的试验，分子只取真正完成任务的试验。被测系统崩溃后没有完成，应记作失败，可以另外报告崩溃率。若删掉这些未完成记录，回答的只是录像完整时能否成功，比较时会偏袒易崩溃的策略。
+  tags:
+    - 评测分母
+
+- id: v5_robot_01
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_token_arch
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: 复现 Unified-RUA 时，轨迹系数只能逐个采样。保留冻结的语言模型输出头，怎样用一次前向得到整段系数？
+  options:
+    - id: A
+      text: 把输出改成逐时刻生成的位姿增量
+      is_correct: false
+      misconception: 只换动作表示，逐时刻自回归仍需多次前向。
+    - id: B
+      text: 先生成整段控制文本，再解析各系数
+      is_correct: false
+      misconception: 把连续输出改成文本解析，文本 token 仍须逐个生成。
+    - id: C
+      text: 并行送入固定查询，从动作子词表读出系数
+      is_correct: true
+      rationale: 查询不依赖已采样的动作，可在同一次前向取得各自的输出。
+    - id: D
+      text: 从预训练词表初始化，然后训练独立动作头
+      is_correct: false
+      misconception: 外接独立动作头不符合保留原语言模型输出头解码动作的要求。
+  explanation: 原实现的轨迹查询是按位置区分的固定占位符，不是上一个查询采样出的动作 token。一个前向就能得到所有查询的隐藏状态，冻结语言模型输出头在各动作查询上只读动作子词表，再从系数分布恢复连续轨迹。
+  tags:
+    - RUA
+    - Unified-RUA
+    - 并行轨迹查询
+  references:
+    - "Unified-RUA: Unifying Multimodal Reasoning and Continuous Trajectory Generation in a Robot-Use Agent · https://arxiv.org/html/2612.16356v2"
+
+- id: v5_robot_02
+  domain_id: embodied_ai
+  primary_node_id: emb_sys12_async_control
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 强制每轮以思考标记开头后，各种推理开篇分散了概率，贪心解码总是立刻结束思考。Unified-RUA 如何避免这个问题？
+  options:
+    - id: A
+      text: 首词元在行动与思考标记间选择
+      is_correct: true
+      rationale: 先比较两种模式，思考概率不会在这个步骤被各开篇词分散。
+    - id: B
+      text: 保留统一开头，继续比较各个开篇词
+      is_correct: false
+      misconception: 开篇词仍各自与结束标记竞争，未解决推理概率被拆散的问题。
+    - id: C
+      text: 统一先生成一行推理，再比较两个标记
+      is_correct: false
+      misconception: 给每个回合增加了固定推理开销，无法在起始处直接走快分支。
+    - id: D
+      text: 让每个回合都先走快分支，下一回合再判断
+      is_correct: false
+      misconception: 延后了当轮决策，不能针对当前异常立即进入思考分支。
+  explanation: 普通逐词贪心只比较单个词元的概率。若先固定进入思考段，许多合理开篇会各自与同一个结束标记竞争，即使合计更可能也会落败。Unified-RUA 将是否推理放到首词元，快分支直接进入动作查询，思考分支才展开后续文本。
+  tags:
+    - RUA
+    - Unified-RUA
+    - 首标记路由
+  references:
+    - "Unified-RUA: Unifying Multimodal Reasoning and Continuous Trajectory Generation in a Robot-Use Agent · https://arxiv.org/html/2612.16356v2"
+
+- id: v5_robot_03
+  domain_id: embodied_ai
+  primary_node_id: emb_3d_spatial_perception
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: Native-RUA 要定位静止、悬空的笔帽端点。只有一个标定视图看清它，深度未知，唯一已知平面是桌面。怎样得到三维锚点？
+  options:
+    - id: A
+      text: 把原射线与桌面相交，取交点作端点
+      is_correct: false
+      misconception: 交点被强制放在桌面上，目标点并不满足这个平面约束。
+    - id: B
+      text: 在原视图重定位端点，用两次结果三角化
+      is_correct: false
+      misconception: 同一相机位姿的重复像素没有产生独立视差。
+    - id: C
+      text: 用桌面高度定深度，再按笔帽长度补偿
+      is_correct: false
+      misconception: 笔帽长度不能单独确定悬空端点的三维位置和朝向。
+    - id: D
+      text: 补一幅有足够视差的标定图再三角化
+      is_correct: true
+      rationale: 两条来自已知相机位姿的射线能恢复三维位置，并可检查重投影。
+  explanation: 一幅已标定图像的二维端点确定的是一条射线，并不提供沿射线的深度。原架构在已知目标落在支撑平面时才可用单视图求交。本题端点悬空，需从另一有足够视差的视图找到同一端点，再用标定几何三角化并检查结果。
+  tags:
+    - RUA
+    - Native-RUA
+    - 二维关键点到三维锚点
+  references:
+    - "Native-RUA: Learning to Use Robots Beyond Action Policies · https://arxiv.org/html/2612.28879v1"
+
+- id: v5_robot_04
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_finetune_grounding
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: Native-RUA 收到滑移回执，物体已掉落。目标托盘没动，但暂被手臂挡住。怎样更新锚点，既能重抓又不必等托盘露出？
+  options:
+    - id: A
+      text: 等到托盘重新露出，再同时重算两个坐标
+      is_correct: false
+      misconception: 不区分静态参照和已交互物体，丢掉了可跨遮挡复用的静态变量。
+    - id: B
+      text: 重定位滑落物体，沿用静态托盘坐标
+      is_correct: true
+      rationale: 滑移使物体旧坐标失效，但确定不动的托盘精确变量仍可复用。
+    - id: C
+      text: 从新图重定位托盘，用末端最终位姿估滑落点
+      is_correct: false
+      misconception: 物体失去夹持后不再由末端位姿决定所在位置。
+    - id: D
+      text: 两个坐标都保留，只在程序中把抓取动作重跑
+      is_correct: false
+      misconception: 保留已移动物体的旧绑定，重抓会继续针对过时位置。
+  explanation: 滑移会让当前执行单元提前停止，并返回新观测和结构化回执。旧观测带有之前的物理状态版本，不能拿来当滑落物体的当前位置；应重测并覆盖它的绑定。已知未移动的托盘仍可通过持久沙箱中的静态坐标跨越短暂遮挡。
+  tags:
+    - RUA
+    - Native-RUA
+    - 状态版本与持久变量
+  references:
+    - "Native-RUA: Learning to Use Robots Beyond Action Policies · https://arxiv.org/html/2612.28879v1"
+
+- id: v5_robot_05
+  domain_id: embodied_ai
+  primary_node_id: emb_act_chunking_cvae
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: ACT 训练时能看到未来关节目标，真机推理时看不到。原论文用什么作解码器查询，并行预测整段关节目标？
+  options:
+    - id: A
+      text: 当前关节角的多步外推序列
+      is_correct: false
+      misconception: 当前关节观测走编码侧，不需要先用外推构造未来动作查询。
+    - id: B
+      text: 各预测时刻的固定位置嵌入
+      is_correct: true
+      rationale: 查询区分不同未来时刻，不把对应时刻的动作标签喂给解码器。
+    - id: C
+      text: 上一次预测的整块目标关节角
+      is_correct: false
+      misconception: 原实现的并行查询不以旧块的输出作为当前查询内容。
+    - id: D
+      text: CVAE 编码器逐步还原的动作
+      is_correct: false
+      misconception: 这个编码器推断的是共享风格潜变量，不产生用于查询的未来动作。
+  explanation: 动作解码器用固定位置嵌入区分块内各输出时刻，并用交叉注意力读视觉、当前关节状态和风格变量的编码。各时刻一次得到目标关节位置；示范未来动作在训练中用于监督及推断风格变量，而不是部署时要提供的查询。
+  tags:
+    - 经典架构
+    - ACT
+    - 解码器位置查询
+  references:
+    - Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware · https://arxiv.org/html/2304.13705
+
+- id: v5_robot_06
+  domain_id: embodied_ai
+  primary_node_id: emb_diffusion_flow_policy
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: Diffusion Policy 每步去噪都重跑同一批图像的编码器。推理时，哪些结果能在同一动作块内复用而不改变采样分布？
+  options:
+    - id: A
+      text: 第一次去噪预测的动作噪声
+      is_correct: false
+      misconception: 噪声预测随迭代步与当前的带噪动作改变，旧预测不可复用。
+    - id: B
+      text: 第一次去噪所得的带噪动作块
+      is_correct: false
+      misconception: 带噪动作是每步迭代要更新的变量，固定它会阻断采样。
+    - id: C
+      text: 第一步的扩散时间步嵌入
+      is_correct: false
+      misconception: 后续噪声水平不同，重复使用第一步嵌入会给模型错误条件。
+    - id: D
+      text: 当前观测图像的编码特征
+      is_correct: true
+      rationale: 同一动作块各次去噪都以同一观测为条件，特征可以重用。
+  explanation: 原架构扩散的是动作序列，观测只作为条件输入，不和动作一起加噪。为同一个动作块去噪时，观测编码可用一次；带噪动作和去噪步编号却每次都在变。拿到下一批观测并开始重规划后，才需要重新算新的观测特征。
+  tags:
+    - 经典架构
+    - Diffusion Policy
+    - 条件编码缓存
+  references:
+    - "Diffusion Policy: Visuomotor Policy Learning via Action Diffusion · https://arxiv.org/html/2303.04137"
+
+- id: v5_robot_07
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_token_arch
+  difficulty: 2
+  type: scenario_diagnosis
+  stem: RT-2 的 PaLI-X 版能用单个词元表示动作箱号，PaLM-E 的分词器做不到。论文里 PaLM-E 版怎样表示箱号？
+  options:
+    - id: A
+      text: 把一组低频词元重映射为动作箱
+      is_correct: true
+      rationale: 沿用已有词表的低频位置，每个箱号对应一个已有词元。
+    - id: B
+      text: 把每个箱号按通常数字分词后输出
+      is_correct: false
+      misconception: 多词元数字串不是论文为动作箱建立的单词元对应关系。
+    - id: C
+      text: 把 PaLI-X 的整数词元编号直接照搬
+      is_correct: false
+      misconception: 两种分词器的编号与词项不同，数字相同也不保证对应词元相同。
+    - id: D
+      text: 把原有词表留给文本，另加动作输出头
+      is_correct: false
+      misconception: RT-2 仍用模型的语言输出接口生成代表动作的词元。
+  explanation: RT-2 的动作先量化成箱号，再将每个箱号绑定到现有词表里的一个词元。PaLI-X 可直接使用表示整数的单个词元，PaLM-E 则重用低频词元承载箱号语义。训练标签和控制端反查表要与该版本的映射一致。
+  tags:
+    - 经典架构
+    - RT-2
+    - 动作词元映射
+  references:
+    - "RT-2: Vision-Language-Action Models Transfer Web Knowledge to Robotic Control · https://arxiv.org/html/2307.15818v1"
+
+- id: v5_robot_08
+  domain_id: embodied_ai
+  primary_node_id: emb_vla_token_arch
+  difficulty: 2
+  type: single_choice
+  stem: π₀ 的 Transformer 有两套权重。图像、语言、关节状态和带噪动作块中，哪些走动作专家？
+  options:
+    - id: A
+      text: 关节状态和图像词元
+      is_correct: false
+      misconception: 关节状态走动作专家，但图像属于预训练骨干处理的输入。
+    - id: B
+      text: 语言指令和带噪动作
+      is_correct: false
+      misconception: 带噪动作走动作专家，但语言指令应留在预训练骨干。
+    - id: C
+      text: 关节状态和带噪动作
+      is_correct: true
+      rationale: 两类机器人专用输入由动作专家处理，图像和语言留在骨干。
+    - id: D
+      text: 图像、关节状态和带噪动作
+      is_correct: false
+      misconception: 把图像误归到动作专家，原论文仍用预训练视觉语言骨干处理图像。
+  explanation: π₀ 在同一个 Transformer 中为两类输入使用两套权重。图像和语言沿用预训练视觉语言骨干，关节状态和带噪动作交给动作专家；两组仍可通过自注意力传递信息。动作专家最后从动作位置读出用于流匹配的速度场。
+  tags:
+    - 经典架构
+    - π₀
+    - 双专家输入路由
+  references:
+    - "π₀: A Vision-Language-Action Flow Model for General Robot Control · https://arxiv.org/html/2410.24164"
+
+- id: v5_systems_09
+  domain_id: embodied_ai
+  primary_node_id: emb_3d_spatial_perception
+  difficulty: 2
+  type: single_choice
+  stem: Fast-RUA 报告的推理延迟不到一秒。计时从提交观测开始，到哪一步结束？
+  options:
+    - id: A
+      text: 模型发出完整的工具调用
+      is_correct: true
+      rationale: 论文将推理延迟定义为从提交观测到接收到完整工具调用。
+    - id: B
+      text: 测量工具返回估计的中心和尺寸
+      is_correct: false
+      misconception: 把生成工具调用与工具运行并返回结果混成同一个时段。
+    - id: C
+      text: 模型发出第一个工具调用 token
+      is_correct: false
+      misconception: 把首 token 时延误作生成完整可执行调用的时延。
+    - id: D
+      text: 机械臂完成该调用指令的运动
+      is_correct: false
+      misconception: 把决策时延当成包含机器人机械执行的闭环时长。
+  explanation: 测量工具根据深度或图像几何估计物体中心与尺寸，减少模型在文本里逐步推空间关系的开销。论文的亚秒指标只覆盖提交当前观测到收到完整工具调用这段时间，不能拿来替代测量工具运行、机械运动或整轮任务耗时。
+  tags:
+    - RUA
+    - Fast-RUA
+    - 3D工具
+  references:
+    - "Fast-RUA: Post-Training a Real-Time Robot-Use Agent v3 §3.1、§4.2 · https://arxiv.org/html/2612.06021v3"
+
+- id: v5_systems_10
+  domain_id: embodied_ai
+  primary_node_id: emb_sim2real_dr_rma
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: Fast-RUA v3 在五项真机任务上的成功率为 70%，同工具接口的基座为 18%。结合论文中的训练数据，这组结果支持什么？
+  options:
+    - id: A
+      text: 两边接口相同，因此提升可单独归到 LIBERO RL
+      is_correct: false
+      misconception: 工具相同不代表其他训练条件相同；基座没有经过对照组所需的同一套 SFT。
+    - id: B
+      text: 真机 checkpoint 用同配置的真机轨迹微调过
+      is_correct: false
+      misconception: 额外 SFT 轨迹来自同配置的 RoboLab 仿真，不是从真机采集。
+    - id: C
+      text: 名为零样本，说明训练中没做同配置适配
+      is_correct: false
+      misconception: 没有用真机数据微调并不排除用相同配置的模拟轨迹做 SFT。
+    - id: D
+      text: 结果支持仿真后训练迁移，未隔离 RL 贡献
+      is_correct: true
+      rationale: 比较的是完整后训练模型与原始基座；真机 checkpoint 的 SFT 另加了同配置的模拟轨迹。
+  explanation: 真机 checkpoint 的 SFT 额外用了相同 DROID 配置的 RoboLab 仿真轨迹，没有用真机训练数据。真机结果对比的是完整后训练方案和共享工具的基座；要单测 LIBERO RL 的增益，还需保持其余设置一致，比较做和不做 RL 的版本。
+  tags:
+    - RUA
+    - Fast-RUA
+    - 零样本真机
+  references:
+    - "Fast-RUA: Post-Training a Real-Time Robot-Use Agent v3 §4.4 · https://arxiv.org/html/2612.06021v3"

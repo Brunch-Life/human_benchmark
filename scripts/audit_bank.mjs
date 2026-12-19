@@ -207,7 +207,7 @@ function main() {
         continue;
       }
 
-      const minCount = domain.id === 'embodied_ai' ? 48 : 24;
+      const minCount = domain.id === 'embodied_ai' ? 80 : 40;
       if (items.length < minCount) {
         errors.push(`Domain ${domain.id} has ${items.length} questions, expected >= ${minCount}`);
       }
@@ -271,6 +271,7 @@ function main() {
         if (typeof q.stem !== 'string' || q.stem.trim().length < 20) {
           errors.push(`${label}: stem missing or too short`);
         } else {
+          if (q.stem.length > 160) errors.push(`${label}: stem exceeds 160 characters`);
           checkControlChars(q.stem, `${label}.stem`, errors);
           validateKatexInText(q.stem, `${label}.stem`, errors);
           const sm = q.stem.match(STEM_SPOILER_REGEX);
@@ -315,7 +316,9 @@ function main() {
             }
             if (opt.is_correct === true) {
               correctOpts.push(opt);
-              if (opt.rationale) {
+              if (typeof opt.rationale !== 'string' || !opt.rationale.trim()) {
+                errors.push(`${label}.opt(${opt.id}): correct option needs a reason`);
+              } else {
                 checkControlChars(opt.rationale, `${label}.opt(${opt.id}).rationale`, errors);
                 validateKatexInText(opt.rationale, `${label}.opt(${opt.id}).rationale`, errors);
                 checkNoHardcodedOptionRef(opt.rationale, `${label}.opt(${opt.id}).rationale`, errors);
@@ -363,8 +366,13 @@ function main() {
           }
         }
 
-        if (typeof q.explanation !== 'string' || q.explanation.trim().length < 80) {
-          errors.push(`${label}: explanation must be >= 80 chars, got ${q.explanation?.trim()?.length ?? 0}`);
+        // Count both parts of the feedback, not filler in the expandable text.
+        const reasoning = Array.isArray(q.options) ? q.options.map(o =>
+          o.is_correct ? o.rationale : o.misconception
+        ).filter(text => typeof text === 'string').join('').trim().length : 0;
+        if (typeof q.explanation !== 'string' || q.explanation.trim().length < 40 ||
+            q.explanation.trim().length + reasoning < 80) {
+          errors.push(`${label}: expected >= 40 chars of explanation, >= 80 with option feedback`);
         } else {
           checkControlChars(q.explanation, `${label}.explanation`, errors);
           validateKatexInText(q.explanation, `${label}.explanation`, errors);
@@ -409,17 +417,17 @@ function main() {
       });
     }
 
-    // Node 3-rung coverage check
+    // Node 4-rung coverage check
     let coveredNodes = 0;
     for (const node of nodes) {
       const qs = nodeQuestions.get(node.id) ?? [];
       const uniqueDiffs = [...new Set(qs.map((x) => x.difficulty))].sort((a, b) => a - b);
-      if (qs.length < 3) {
-        errors.push(`Node ${node.id} has only ${qs.length} question(s), expected >= 3`);
+      if (qs.length < 5) {
+        errors.push(`Node ${node.id} has only ${qs.length} question(s), expected >= 5`);
         continue;
       }
-      if (uniqueDiffs.length < 3) {
-        errors.push(`Node ${node.id} has only ${uniqueDiffs.length} distinct difficulty level(s) (${uniqueDiffs.join(',')}), expected >= 3`);
+      if (uniqueDiffs.length < 4) {
+        errors.push(`Node ${node.id} has only ${uniqueDiffs.length} distinct difficulty level(s) (${uniqueDiffs.join(',')}), expected >= 4`);
         continue;
       }
       const minDiff = uniqueDiffs[0];
@@ -446,7 +454,7 @@ function main() {
 
     console.log('=== Human Benchmark v2 Bank Audit ===');
     console.log(`Domains: ${domains.length} | Leaf Nodes: ${nodes.length} | DAG Edges: ${totalEdges} (cross-domain: ${crossDomainEdges})`);
-    console.log(`Questions: ${totalQuestions} | Covered Nodes (>=3 distinct rungs): ${coveredNodes}/${nodes.length}`);
+    console.log(`Questions: ${totalQuestions} | Covered Nodes (>=4 distinct rungs): ${coveredNodes}/${nodes.length}`);
     console.log(`Types: ${JSON.stringify(globalTypes)}`);
     console.log(`Difficulties: ${JSON.stringify(globalDiffs)}`);
     console.log(`Global Single-Correct Longest Rate: ${(gLongestRate * 100).toFixed(1)}% (limit <= 45%)`);

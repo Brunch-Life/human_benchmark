@@ -112,7 +112,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
         {isMulti && !locked && (
           <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-purple-50 px-2.5 py-1 text-xs font-medium text-purple-700 border border-purple-200/70">
             <ListChecks className="h-3.5 w-3.5" />
-            本题为多选题，请选择所有正确选项（零错选部分命中记部分分）
+            多选 · 只漏选可得部分分
           </div>
         )}
 
@@ -206,7 +206,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
           <div className="mt-6 flex flex-col gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="text-xs font-semibold text-slate-700 mb-2">
-                置信度自评（识别「疑似蒙对」与「高危误区」；快捷键 1/2/3）
+                有多大把握？（1 / 2 / 3）
               </div>
               <div className="flex flex-wrap gap-2">
                 {(['sure', 'unsure', 'guess'] as ConfidenceLevel[]).map((lvl) => {

@@ -356,3 +356,20 @@ export const MathMarkdown: React.FC<MathMarkdownProps> = ({
     </div>
   );
 };
+
+export function QuestionReferences({ references }: { references?: string[] }) {
+  if (!references?.length) return null;
+  return (
+    <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
+      {references.map(ref => {
+        const match = ref.match(/^(.*?)\s*·\s*(https:\/\/[^\s]+)$/);
+        return match ? (
+          <a key={ref} href={match[2]} target="_blank" rel="noopener noreferrer"
+            className="text-indigo-700 underline underline-offset-2">
+            {match[1]} ↗
+          </a>
+        ) : <span key={ref}>{ref}</span>;
+      })}
+    </div>
+  );
+}

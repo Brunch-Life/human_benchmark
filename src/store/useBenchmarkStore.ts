@@ -17,7 +17,10 @@ import {
   createInitialNodeStates,
   isAnswerCalibrated,
   rebuildNodeStatesFromHistory,
+  restoreRungDetails,
   selectFixedSeedExam,
+  selectNodeRetest,
+  selectTopicQuestions,
   selectNextAdaptiveQuestion,
 } from '../engine/catEngine';
 import {
@@ -41,6 +44,7 @@ import type {
   DomainFocus,
   DomainId,
   ExamMode,
+  PaperTopic,
   FeedbackTiming,
   KnownAccountSummary,
   LLMConfig,
@@ -133,6 +137,7 @@ function loadGuestProfile(bundle: QuestionBankBundle): UserProfile {
         }
       }
     }
+    restoreRungDetails(mergedStates, sameUser ? localProfile.history ?? [] : []);
     const fresh = createFreshProfile(bundle, cookieProfile.displayName || '访客');
     return {
       ...fresh,
@@ -219,6 +224,7 @@ export interface StartSessionOptions {
   mode: ExamMode;
   domainFocus?: DomainFocus;
   targetCount: number | 'all_unanswered';
+  topic?: PaperTopic;
   feedbackTiming?: FeedbackTiming;
   seed?: string;
   selectedDomains?: DomainId[];
@@ -746,20 +752,22 @@ export function useBenchmarkStore() {
           ];
       const prevSet = new Set(previouslyAnswered);
 
-      if (opts.mode === 'fixed_seed') {
-        const seed = opts.seed?.trim() || 'LAB-2026';
+      const retestId = opts.mode === 'targeted_deep_dive' && allowRepeat &&
+        opts.focusNodeIds?.length === 1 ? opts.focusNodeIds[0] : undefined;
+      if (opts.mode === 'fixed_seed' || opts.topic || retestId) {
+        const seed = opts.mode === 'fixed_seed' ? opts.seed?.trim() || 'LAB-2026' : undefined;
         const numericCount =
           opts.targetCount === 'all_unanswered' ? bundle.questions.length : opts.targetCount;
-        const orderedQuestionIds = selectFixedSeedExam(
-          bundle,
-          seed,
-          numericCount,
-          domainFocus
-        );
+        const orderedQuestionIds = opts.topic
+          ? selectTopicQuestions(bundle, opts.topic)
+          : retestId
+            ? selectNodeRetest(bundle, retestId, profile)
+            : selectFixedSeedExam(bundle, seed!, numericCount, domainFocus);
         if (orderedQuestionIds.length === 0) return null;
         const session: ActiveSession = {
           id: generateId('sess'),
-          mode: 'fixed_seed',
+          mode: opts.mode,
+          topic: opts.topic,
           domainFocus,
           feedbackTiming,
           targetCount: orderedQuestionIds.length,
@@ -768,7 +776,7 @@ export function useBenchmarkStore() {
           orderedQuestionIds,
           answeredQuestionIds: [],
           currentQuestionId: orderedQuestionIds[0],
-          currentReasonTag: `同卷对标 (${seed})`,
+          currentReasonTag: opts.topic ?? (retestId ? '阶梯重测' : `同卷对标 (${seed})`),
           currentSubmittedAnswer: null,
           questionStartedAt: Date.now(),
           startedAt: new Date().toISOString(),
@@ -794,6 +802,8 @@ export function useBenchmarkStore() {
           opts.selectedQuadrants.includes(quad);
         return domainOk && quadOk;
       });
+
+      if (opts.targetCount === 'all_unanswered' && !scopedUnanswered.length) return null;
 
       const resolvedCount =
         opts.targetCount === 'all_unanswered'
@@ -856,13 +866,9 @@ export function useBenchmarkStore() {
   const retestNode = useCallback(
     (nodeId: string): ActiveSession | null => {
       const node = bundle.nodeMap[nodeId];
-      const count = Math.max(
-        1,
-        bundle.questions.filter((q) => q.primary_node_id === nodeId).length
-      );
       return startSession({
         mode: 'targeted_deep_dive',
-        targetCount: count,
+        targetCount: 'all_unanswered',
         focusNodeIds: [nodeId],
         selectedDomains: node ? [node.domain_id] : undefined,
         feedbackTiming: 'instant',
@@ -946,7 +952,7 @@ export function useBenchmarkStore() {
           return { record, autoAdvanced: true, completed: true };
         }
 
-        if (activeSession.mode === 'fixed_seed' && activeSession.orderedQuestionIds) {
+        if (activeSession.orderedQuestionIds) {
           const nextQId =
             activeSession.orderedQuestionIds[nextAnsweredInSession.length] ?? null;
           if (!nextQId) {
@@ -957,7 +963,7 @@ export function useBenchmarkStore() {
             ...activeSession,
             answeredQuestionIds: nextAnsweredInSession,
             currentQuestionId: nextQId,
-            currentReasonTag: `同卷对标 (${activeSession.seed})`,
+            currentReasonTag: activeSession.currentReasonTag,
             currentSubmittedAnswer: null,
             questionStartedAt: Date.now(),
           });
@@ -1038,7 +1044,7 @@ export function useBenchmarkStore() {
       return { completed: true };
     }
 
-    if (activeSession.mode === 'fixed_seed' && activeSession.orderedQuestionIds) {
+    if (activeSession.orderedQuestionIds) {
       const nextQId =
         activeSession.orderedQuestionIds[activeSession.answeredQuestionIds.length] ??
         null;
@@ -1049,7 +1055,7 @@ export function useBenchmarkStore() {
       setActiveSession({
         ...activeSession,
         currentQuestionId: nextQId,
-        currentReasonTag: `同卷对标 (${activeSession.seed})`,
+        currentReasonTag: activeSession.currentReasonTag,
         currentSubmittedAnswer: null,
         questionStartedAt: Date.now(),
       });

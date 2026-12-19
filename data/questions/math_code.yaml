@@ -7,7 +7,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在机械臂坐标变换中，设一批末端偏移向量为 $P \in \mathbb{R}^{B \times 3}$，三维旋转矩阵为 $R \in SO(3)$（满足正交约束 $R^\top R = I_3$）。若先做批量坐标旋转 $P' = P R^\top$，关于结果张量 $P'$ 的形状以及单个向量 $p \in \mathbb{R}^3$ 旋转后的欧氏长度 $\|Rp\|_2$，以下哪项判断正确？
+    $P$ 的每行是一个三维向量，共 B 行。右乘旋转矩阵 $R$ 的转置后，形状和各向量的长度怎么变？
   options:
     - id: A
       text: |-
@@ -56,7 +56,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    某实权重矩阵 $W \in \mathbb{R}^{m \times n}$（设 $m \ge n$）的奇异值分解为 $W = U \Sigma V^\top$，奇异值按降序排列 $\sigma_1 \ge \sigma_2 \ge \dots \ge \sigma_n \ge 0$。在模型压缩或 LoRA 低秩分析中，取截断分解 $W_r = \sum_{i=1}^{r} \sigma_i u_i v_i^\top$（$1 \le r < n$）作为秩不超过 $r$ 的近似。根据 Eckart-Young-Mirsky 定理，关于最优近似误差 $\|W - W_r\|_F$ 与 $\|W - W_r\|_2$，以下哪项正确？
+    实矩阵 $W$ 的奇异值降序排列。截断 SVD 只保留前 r 项得到 $W_r$，残差的 Frobenius 范数和谱范数分别是多少？
   options:
     - id: A
       text: |-
@@ -107,36 +107,29 @@
   difficulty: 4
   type: scenario_diagnosis
   stem: |-
-    某团队在微调 VLA 的预训练线性层 $W_0 \in \mathbb{R}^{2048 \times 2048}$ 时使用 LoRA：
-    $$W = W_0 + \frac{\alpha}{r} B A, \quad A \in \mathbb{R}^{r \times 2048},\; B \in \mathbb{R}^{2048 \times r}$$
-    他们做了三组对照实验（均用 AdamW，学习率与 $r=8, \alpha=16$ 相同）：
-    - **组 1**：$A \sim \text{Kaiming Uniform},\; B = 0$，训练正常下降。
-    - **组 2**：为避免“浪费第 0 步”，改为 $A = 0$ 且 $B = 0$，结果多轮训练后 loss 完全不动，检查发现 $A, B$ 范数始终为 $0$。
-    - **组 3**：在组 1 收敛后对 $W_0$ 做 SVD，条件数高达 $\kappa(W_0) \approx 10^4$；目标精细插孔任务主要依赖 $W_0$ 的**尾部奇异方向**（第 1500~2000 阶）调整，但实际学到的 $\Delta W$ 仍高度集中在前若干奇异方向，精度卡在瓶颈；将秩从 $r=8$ 提高到 $r=64$ 后验证集成功率明显上升。
-
-    以下哪项诊断最准确？
+    LoRA 更新为 $(\alpha/r)BA$。组 1 的 A 随机、B 为零，能学；组 2 双零，不动。组 3 的任务依赖底座的尾部奇异方向，更新却集中于头部。秩从 8 增至 64 后效果改善。如何解释？
   options:
     - id: A
       text: |-
-        组 2 中双零初始化使第 0 步输出扰动消失并触发 `NaN`；组 3 应先将 $W_0$ 奇异值全截断为相等常数，才能消除尾部不可微现象
+        双零初始化会触发 NaN，必须先把底座所有奇异值调成相同
       is_correct: false
       misconception: |-
         组 1 在第 0 步同样满足 $\Delta W = 0$，这恰恰保证无损启动而不会产生 `NaN`；且线性层梯度对权重完全可微，不存在“尾部奇异向量不可微”。
     - id: B
       text: |-
-        组 2 若启用 AdamW 仍应自动跳出零点，因分母 $\epsilon$ 会打破对称；组 3 增大 $r$ 有效仅因 $\alpha/r$ 变小等价于降低学习率
+        AdamW 的 ε 能打破双零对称性，增秩只相当于降低学习率
       is_correct: false
       misconception: |-
         AdamW 的更新分子为 $\hat{m}_t$，当梯度恒为 $0$ 时分子严格为零，分母 $\epsilon$ 无法产生更新方向；且增大 $r$ 实质上拓宽了 $\Delta W$ 可表达子空间的维数上限。
     - id: C
       text: |-
-        组 2 中 $\nabla_A \mathcal{L}$ 与 $\nabla_B \mathcal{L}$ 同为零导致锁死；组 3 受低秩与病态谱限制难覆盖尾部方向
+        双零让两侧梯度都为零；增秩可能有助于覆盖更多任务方向
       is_correct: true
       rationale: |-
         双零初始化造成 $\nabla_A = s B^\top G = 0$ 与 $\nabla_B = s G A^\top = 0$ 的对称锁死；而高条件数预训练层在低秩约束下难以及时拟合分布在尾部奇异子空间的任务增量。
     - id: D
       text: |-
-        组 1 中第 0 步 $A$ 和 $B$ 的梯度均非零且同时更新；组 3 说明任务特征与 $W_0$ 毫无关系，只能丢弃 $W_0$ 从零训练才能学到有效表示
+        只把 B 置零时两侧首步都有梯度，尾部任务只能丢弃底座从头训练
       is_correct: false
       misconception: |-
         组 1 在第 0 步因 $B=0$ 仍有 $\nabla_A \mathcal{L} = 0$，只有 $B$ 先获得非零梯度脱离原点，第 1 步起 $A$ 才会收到非零梯度；此外提高秩或改进初始化即可缓解尾部瓶颈。
@@ -162,29 +155,29 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    设某线性策略头前向计算为 $y = x W^\top + b$，其中输入特征 $x \in \mathbb{R}^{B \times D_{\text{in}}}$，权重 $W \in \mathbb{R}^{D_{\text{out}} \times D_{\text{in}}}$，偏置 $b \in \mathbb{R}^{D_{\text{out}}}$，标量损失为 $\mathcal{L}(y)$。反向传播得到上游梯度 $G = \frac{\partial \mathcal{L}}{\partial y} \in \mathbb{R}^{B \times D_{\text{out}}}$。关于参数梯度 $\frac{\partial \mathcal{L}}{\partial W}$ 与 $\frac{\partial \mathcal{L}}{\partial b}$ 的正确表达式与形状，以下哪项准确？
+    线性层 $y=xW^\top+b$ 每行一个样本，上游梯度是 $G=\partial L/\partial y$。权重和共享偏置的梯度怎么求？
   options:
     - id: A
       text: |-
-        $\frac{\partial \mathcal{L}}{\partial W} = G^\top x \in \mathbb{R}^{D_{\text{out}} \times D_{\text{in}}}$，$\frac{\partial \mathcal{L}}{\partial b} = \sum_{i=1}^{B} G_{i,:} \in \mathbb{R}^{D_{\text{out}}}$
+        $G^\top x$；G 按样本求和
       is_correct: true
       rationale: |-
         参数梯度形状必与原参数严格一致：$(D_{\text{out}}, B) \times (B, D_{\text{in}}) \to (D_{\text{out}}, D_{\text{in}})$，广播相加的偏置梯度则需沿 batch 维求和。
     - id: B
       text: |-
-        $\frac{\partial \mathcal{L}}{\partial W} = x^\top G \in \mathbb{R}^{D_{\text{in}} \times D_{\text{out}}}$，$\frac{\partial \mathcal{L}}{\partial b} = \frac{1}{B}\sum_{i=1}^{B} G_{i,:} \in \mathbb{R}^{D_{\text{out}}}$
+        $x^\top G$；G 按样本求均值
       is_correct: false
       misconception: |-
         将 $W$ 的形状误当成 $(D_{\text{in}}, D_{\text{out}})$（混淆了 `nn.Linear` 内部权重布局），且误对偏置梯度取了额外的 batch 均值（若 $\mathcal{L}$ 已对 batch 求均，则均值已含在 $G$ 中）。
     - id: C
       text: |-
-        $\frac{\partial \mathcal{L}}{\partial W} = G x \in \mathbb{R}^{B \times D_{\text{in}}}$，$\frac{\partial \mathcal{L}}{\partial b} = G \in \mathbb{R}^{B \times D_{\text{out}}}$
+        $Gx$；直接用整个 G 矩阵
       is_correct: false
       misconception: |-
         忽略了标量损失对参数张量求导的形状不变性原则：反向传播必须沿样本维 $B$ 聚合，而不是保留 batch 维得到与参数形状不符的张量。
     - id: D
       text: |-
-        $\frac{\partial \mathcal{L}}{\partial W} = G^\top x \in \mathbb{R}^{D_{\text{out}} \times D_{\text{in}}}$，$\frac{\partial \mathcal{L}}{\partial b} = \sum_{j=1}^{D_{\text{out}}} G_{:,j} \in \mathbb{R}^{B}$
+        $G^\top x$；G 按输出通道求和
       is_correct: false
       misconception: |-
         偏置求和轴写反了：前向时 $b$ 沿第 0 维（batch 维）广播，反向时梯度必须沿被广播的第 0 维求和以恢复形状 $(D_{\text{out}},)$。
@@ -212,7 +205,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    对 7 自由度机械臂的正运动学函数 $p = \text{FK}(q) \in \mathbb{R}^3$（$q \in \mathbb{R}^7$），在当前构型 $q_0$ 处的 Jacobian 矩阵为 $J(q_0) = \frac{\partial p}{\partial q}\big|_{q_0} \in \mathbb{R}^{3 \times 7}$。若 $J(q_0)$ 的最小奇异值 $\sigma_{\min}(J) \to 0$（接近运动学奇异构型），从一阶线性近似与控制敏感度角度看，这意味着什么？
+    7 轴臂位置雅可比 $J$ 为 3×7。最小奇异值接近零，对局部运动和反求关节变化意味着什么？
   options:
     - id: A
       text: |-
@@ -260,7 +253,7 @@
   difficulty: 3
   type: multi_choice
   stem: |-
-    设可微向量函数 $f: \mathbb{R}^n \to \mathbb{R}^m$ 在点 $x$ 处的 Jacobian 为 $J \in \mathbb{R}^{m \times n}$，另设二次可微标量损失 $\mathcal{L}: \mathbb{R}^n \to \mathbb{R}$ 的 Hessian 为 $H = \nabla^2 \mathcal{L}(x) \in \mathbb{R}^{n \times n}$。在自动微分与深度学习优化中，以下哪些说法是**正确**的？（多选）
+    $f$ 从 n 维映到 m 维，雅可比为 J；标量损失的 Hessian 为 H。哪些关于自动微分和优化的说法正确？
   options:
     - id: A
       text: |-
@@ -309,7 +302,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    设离散概率分布 $P$（真实标签/专家动作分布）与 $Q$（策略模型预测分布）定义在同一支撑集上，熵、交叉熵与 KL 散度分别记为 $H(P)$、$H(P, Q)$ 与 $D_{\mathrm{KL}}(P \| Q)$。关于它们的关系与基本性质，以下哪项正确？
+    离散分布 P 和 Q 支撑集相同。熵、交叉熵和 KL 散度之间是什么关系？
   options:
     - id: A
       text: |-
@@ -359,7 +352,7 @@
   difficulty: 3
   type: single_choice
   stem: |-
-    某机器人抓取任务中，专家数据分布 $P(a|s)$ 呈对称双峰（绕左侧绕障或绕右侧绕障都成功，中间撞障）。现用容量受限的**单峰高斯策略** $Q_\theta(a|s)$ 拟合该分布，分别比较最小化前向 KL $D_{\mathrm{KL}}(P \| Q_\theta)$（对应标准行为克隆 MLE）与最小化反向 KL $D_{\mathrm{KL}}(Q_\theta \| P)$（常见于最大熵 RL / 变分推断）。关于二者学到的策略行为，以下哪项最准确？
+    专家动作 P 有左右两个峰，中间会撞障。用单峰高斯 Q 拟合，最小化 KL(P‖Q) 和 KL(Q‖P) 有何不同？
   options:
     - id: A
       text: |-
@@ -411,37 +404,35 @@
   difficulty: 4
   type: multi_choice
   stem: |-
-    在 ACT 机器人策略的 CVAE 模块（条件变量简化省略，仅记动作块为 $x$、风格潜变量为 $z$、先验为 $p(z)=\mathcal{N}(0, I)$、编码器变分后验为 $q_\phi(z|x)$、解码器为 $p_\theta(x|z)$）中，证据下界（ELBO）写作：
-    $$\mathcal{L}_{\mathrm{ELBO}}(\theta, \phi; x) = \mathbb{E}_{z \sim q_\phi(z|x)}[\log p_\theta(x|z)] - D_{\mathrm{KL}}\!\left(q_\phi(z|x) \,\|\, p(z)\right)$$
-    关于 ELBO 的推导及训练中常见的**后验坍塌（Posterior Collapse）**现象，以下哪些结论是**正确**的？（多选，5 选 3）
+    ACT 的 CVAE 用动作块 x 推断风格 z，先验为标准正态。关于 ELBO 推导和后验坍塌，哪些说法正确？
   options:
     - id: A
       text: |-
-        对数边缘似然满足精确恒等式 $\log p_\theta(x) = \mathcal{L}_{\mathrm{ELBO}}(\theta, \phi; x) + D_{\mathrm{KL}}(q_\phi(z|x) \| p_\theta(z|x))$
+        对数边缘似然等于 ELBO 加变分后验到真实后验的 KL
       is_correct: true
       rationale: |-
         利用 Jensen 不等式或直接贝叶斯展开即可证明该恒等式；由于 KL 非负，ELBO 严格是 $\log p_\theta(x)$ 的下界，且 gap 恰好是近似后验与真实后验的反向 KL。
     - id: B
       text: |-
-        因为 $D_{\mathrm{KL}}(q_\phi(z|x) \| p_\theta(z|x))$ 恒小于 $0$，最大化 ELBO 相当于在最小化 $\log p_\theta(x)$ 的上界
+        KL 恒为负，所以 ELBO 是对数边缘似然的上界
       is_correct: false
       misconception: |-
         KL 散度恒非负而非恒负；ELBO 是对数边缘似然的下界（Lower Bound）而非上界，最大化 ELBO 既推高似然又收紧近似后验差距。
     - id: C
       text: |-
-        当出现后验坍塌时，编码器退化为 $q_\phi(z|x) \approx p(z)$，此时 KL 项趋近 $0$，潜变量 $z$ 与输入动作块 $x$ 的互信息趋于消失
+        坍塌时后验接近先验，z 几乎不含 x 的信息
       is_correct: true
       rationale: |-
         当 $q_\phi(z|x)$ 变得与 $x$ 无关而等于先验 $p(z)$ 时，$D_{\mathrm{KL}}(q_\phi\|p) \to 0$，且平均 KL 本身是互信息 $I_q(x; z)$ 的上界，解码器实质上忽略了 $z$。
     - id: D
       text: |-
-        为了彻底根除后验坍塌，应该进一步增大 KL 惩罚权重 $\beta$（如 $\beta \gg 10$），迫使 $q_\phi(z|x)$ 更严格地贴合先验 $p(z)$
+        加大 KL 权重，让后验更接近先验，就能消除坍塌
       is_correct: false
       misconception: |-
         增大 $\beta$ 反而会加剧后验坍塌，因为更重的 KL 惩罚会直接把 $q_\phi(z|x)$ 压死在先验 $p(z)$ 上；缓解方法通常包括 KL Annealing、Free Bits 或降低解码器自回归泄露能力。
     - id: E
       text: |-
-        若解码器 $p_\theta(x|z)$ 自身表达能力极强（例如强自回归 Transformer 仅靠条件历史就能低误差重构 $x$），会显著诱发后验坍塌
+        解码器只靠历史就能重构时，更容易忽略 z
       is_correct: true
       rationale: |-
         强解码器无需依赖 $z$ 即可把重构项做到很高，优化器于是“走捷径”直接令 $q_\phi(z|x) = p(z)$ 来白赚零 KL 代价，导致潜变量失效。
@@ -468,7 +459,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在用 PyTorch 实现 VAE 编码器或 SAC 连续高斯策略时，设网络输出均值 $\mu_\theta$ 和标准差 $\sigma_\theta$ 并构造 `dist = torch.distributions.Normal(mu, sigma)`。随后需要采样动作或潜变量并计算下游损失对 $\theta$ 的梯度。关于 `dist.sample()` 与 `dist.rsample()` 的核心区别，以下哪项正确？
+    PyTorch 的 `Normal(mu, sigma)` 中，`sample()` 和 `rsample()` 对下游损失的反传有何区别？
   options:
     - id: A
       text: |-
@@ -517,7 +508,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    在离线策略评估（OPE）或 PPO/Off-Policy RL 中，若想用行为策略 $q(a)$ 采样的样本 $a_1, \dots, a_N \sim q$ 来估计目标策略 $p(a)$ 下的期望回报 $\mathbb{E}_{a \sim p}[f(a)]$，可使用重要性采样（Importance Sampling）估计量 $\hat{\mu}_{\mathrm{IS}} = \frac{1}{N} \sum_{i=1}^N \frac{p(a_i)}{q(a_i)} f(a_i)$。关于该估计量的无偏性与风险，以下哪项正确？
+    从行为策略 q 独立采样，用 $p(a)f(a)/q(a)$ 的均值估计目标策略 p 下的期望。何时无偏？有什么风险？
   options:
     - id: A
       text: |-
@@ -565,9 +556,7 @@
   difficulty: 3
   type: scenario_diagnosis
   stem: |-
-    某初学者用 REINFORCE 训练机器人抓取策略（所有成功轨迹回报为 $+100$，失败轨迹回报为 $+90$），发现梯度估计方差极高、训练曲线剧烈抖动。于是他想引入基线（Baseline）$b$ 构造梯度估计：
-    $$\hat{g} = \big(R(\tau) - b\big)\, \nabla_\theta \log \pi_\theta(a_t \mid s_t)$$
-    同事给出了几种设计方案，若目标是**在不引入任何梯度偏差的前提下显著降低方差**，以下哪项诊断与选择最正确？
+    抓取成功得 100，失败得 90。REINFORCE 用 $(R-b)\nabla\log\pi(a|s)$，怎样选基线 b 才能降方差又不引入偏差？
   options:
     - id: A
       text: |-
@@ -616,7 +605,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    考虑一个呈狭长峡谷状的二次损失面 $L(w_1, w_2) = 0.5\, w_1^2 + 50\, w_2^2$（$w_2$ 方向曲率远大于 $w_1$ 方向）。使用普通 SGD（Vanilla SGD）优化时，参数常在陡峭的 $w_2$ 方向剧烈来回震荡，而在平坦的 $w_1$ 方向爬行极慢。引入经典动量（SGD with Momentum）后为何能显著改善这一现象？
+    SGD 优化 $0.5w_1^2+50w_2^2$ 时，一个方向震荡，另一个前进很慢。动量为什么可能有帮助？
   options:
     - id: A
       text: |-
@@ -665,7 +654,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    在训练 Transformer / VLA 策略时，工程上几乎总是选择 `torch.optim.AdamW` 而非带 `weight_decay` 的旧式 `torch.optim.Adam`（即在损失里显式加 $\frac{\lambda}{2}\|\theta\|_2^2$ 的 L2 正则）。关于 **AdamW（解耦权重衰减）** 与 **Adam+L2** 的本质区别，以下哪项正确？
+    AdamW 的解耦权重衰减，与给 Adam 的损失加 L2 正则有什么不同？
   options:
     - id: A
       text: |-
@@ -713,38 +702,35 @@
   difficulty: 3
   type: multi_choice
   stem: |-
-    Adam 优化器在时间步 $t \ge 1$ 维护如下状态（初始 $m_0 = 0, v_0 = 0$）：
-    $$m_t = \beta_1 m_{t-1} + (1 - \beta_1) g_t, \qquad v_t = \beta_2 v_{t-1} + (1 - \beta_2) g_t^2$$
-    $$\hat{m}_t = \frac{m_t}{1 - \beta_1^t}, \qquad \hat{v}_t = \frac{v_t}{1 - \beta_2^t}, \qquad \theta_t = \theta_{t-1} - \eta \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon}$$
-    关于 Adam 的**偏差修正（Bias Correction）**与**自适应步长动力学**，以下哪些判断是**正确**的？（多选，5 选 3）
+    Adam 的一阶矩和二阶矩都从零开始。关于偏差修正和自适应步长，哪些判断正确？
   options:
     - id: A
       text: |-
-        当训练步数 $t$ 极大（如 $t \to \infty$）时，偏差修正系数 $1/(1-\beta_2^t)$ 会不断发散至无穷大，因此必须在后期手动关闭
+        训练足够久，二阶矩修正系数会发散
       is_correct: false
       misconception: |-
         因 $0 < \beta_2 < 1$，当 $t \to \infty$ 时 $\beta_2^t \to 0$，所以 $1/(1-\beta_2^t) \to 1$，偏差修正在后期会自动平滑退化为恒等映射，无需手动关闭。
     - id: B
       text: |-
-        若省略 $\hat{v}_t = v_t / (1-\beta_2^t)$，在常见的 $\beta_2 = 0.999$ 且 $t=1$ 时，$v_1$ 会严重低估真实二阶矩（缩水约 1000 倍），易引起初期更新步长异常偏大
+        β₂=0.999 时，第一步未修正的二阶矩仅为梯度平方的千分之一
       is_correct: true
       rationale: |-
         $v_1 = (1 - 0.999) g_1^2 = 0.001 g_1^2$，由于初值 $v_0=0$ 带来强烈零偏置，开方后分母偏小约 $\sqrt{1000}\approx 31.6$ 倍，若无修正初期步长会剧烈放大。
     - id: C
       text: |-
-        在平稳梯度分布下，$\hat{m}_t / \sqrt{\hat{v}_t}$ 可近似看作逐维信噪比（SNR），使不同量级梯度（如浅层/深层、稀疏特征）获得大致同尺度的有效更新步长
+        平稳时，修正后的一阶矩除以均方根可减弱梯度尺度差异
       is_correct: true
       rationale: |-
         分子是均值估计，分母是均方根估计，比值无量纲且在梯度噪声较大（高方差、低 SNR）时自动缩减有效步长，在方向一致（高 SNR）时接近 $\pm 1$。
     - id: D
       text: |-
-        即便加入了偏差修正，若训练极早期仅见到极少数噪声大或分布剧变的 mini-batch，二阶矩 $\hat{v}_t$ 的估计方差仍很高，这正是配合 Learning Rate Warmup 的重要动机之一
+        早期二阶矩估计即使修正仍有较大方差，可配合学习率预热
       is_correct: true
       rationale: |-
         偏差修正只消除了期望上的零偏置（$\mathbb{E}[v_t]$ 偏小），却不能减少前几步有效样本数过少导致的高估计方差；Warmup 可让自适应分母在低步长下平稳预热。
     - id: E
       text: |-
-        因为 $\hat{m}_t / \sqrt{\hat{v}_t}$ 对所有方向都做了严格牛顿二阶逆 Hessian 预条件，Adam 在任意病态非对角二次函数上都能一步直达全局最优点
+        Adam 等价于用完整逆 Hessian 做牛顿更新，一步就能解病态二次问题
       is_correct: false
       misconception: |-
         Adam 仅估计逐坐标对角二阶矩（梯度平方的 EMA），既忽略参数间非对角相关性，也不是精确 Hessian 逆矩阵，不可能一步收敛到病态二次型最优点。
@@ -770,7 +756,7 @@
   difficulty: 1
   type: single_choice
   stem: |-
-    在混合精度训练 VLA 或扩散策略时，许多团队从 FP16 切换到 BF16 后显著减少了 `NaN` 报错。以下关于 FP16 与 BF16 的浮点位宽设计差异，以及为何代码直接计算 `torch.log(prob)` 在 `prob = 0.0` 时容易产生 `-inf` / `NaN` 的说明，哪项正确？
+    BF16 和 FP16 的数值范围有何差异？为什么直接计算 `log(0)` 仍会出问题？
   options:
     - id: A
       text: |-
@@ -819,7 +805,7 @@
   difficulty: 2
   type: code_debug
   stem: |-
-    下面是一段计算离散动作分类交叉熵损失的 PyTorch 函数。在常规小随机输入上运行正常，但当策略训练后期个别动作 logit 增大到 `100.0`（FP32）或 `15.0`（FP16）时，返回的损失突然变成 `NaN` 或 `inf`。请定位最核心的根因及正确修复方式。
+    下面的交叉熵在小输入上正常，logit 到 FP32 的 100 或 FP16 的 15 就出现 inf 或 NaN。该怎么修？
   code_snippet: |-
     import torch
 
@@ -886,9 +872,7 @@
   difficulty: 3
   type: scenario_diagnosis
   stem: |-
-    你在复现 SAC 连续控制算法训练机械臂抓取，策略先从高斯分布采样 $u \sim \mathcal{N}(\mu, \sigma^2)$，再做动作压缩 $a = \tanh(u) \in [-1, 1]$，并按雅可比修正计算对数概率：
-    $$\log \pi(a|s) = \log \mathcal{N}(u; \mu, \sigma^2) - \sum_i \log\big(1 - \tanh^2(u_i)\big)$$
-    训练数百步后，策略开始趋于确定性、偶尔输出 $|u_i| \approx 12$，随后 `log_prob` 突然爆出 `inf` / `NaN` 导致 Actor 与 Critic 全部崩溃。以下哪项诊断与稳定化方案最准确？
+    SAC 用 $a=\tanh(u)$ 压缩高斯样本。当 u 接近 12，计算 $\log(1-\tanh^2(u))$ 时出现无穷值。如何稳定计算？
   options:
     - id: A
       text: |-
@@ -938,13 +922,7 @@
   difficulty: 2
   type: scenario_diagnosis
   stem: |-
-    某具身策略代码包含两个模块：目标网络（Target Critic）和在线策略（Actor）。初学者写了如下逻辑来计算 TD 目标与辅助日志：
-    ```python
-    target_q = reward + gamma * target_critic(next_obs, next_act).detach()
-    log_q = target_q.cpu().numpy().mean()
-    aux_loss = torch.tensor(float(actor_loss.item()), requires_grad=True) + policy_reg
-    ```
-    结果训练数百步后发现：主 `policy_reg` 正常下降，但 `actor_loss` 对应的策略主干参数梯度始终为 `0` 或 `None`，且想在全局关闭求导验证时也混淆了 `.detach()` 与 `torch.no_grad()`。以下哪项诊断最准确？
+    目标 Q 已 `detach()`。辅助损失写成 `torch.tensor(actor_loss.item(), requires_grad=True) + policy_reg`，只有正则项能传回策略。为什么？
   options:
     - id: A
       text: |-
@@ -992,7 +970,7 @@
   difficulty: 3
   type: code_debug
   stem: |-
-    某同学编写了一段具身动作策略的训练循环，想累计每个 epoch 的平均损失并偶尔做一次额外辅助反传。代码在前 20 个 batch 一切正常，但随着训练步数增加，GPU 显存单调线性飙升直至触发 `CUDA out of memory`。请定位造成显存不断增长的核心代码行与原因。
+    训练时累计每轮平均损失，偶尔再做一次辅助反传。显存随批次数线性上涨，哪处保留了计算图？
   code_snippet: |-
     import torch
     import torch.nn as nn
@@ -1059,48 +1037,34 @@
   difficulty: 4
   type: scenario_diagnosis
   stem: |-
-    你在手撕带残差连接与 `SiLU` / `ReLU` 激活的动作解码器模块时，为了“省点显存”将残差累加改写成了原地操作（in-place）：
-    ```python
-    h = self.proj(x)
-    act = torch.nn.functional.relu(h)
-    h += self.residual(act)
-    loss = h.pow(2).mean()
-    loss.backward()
-    ```
-    前向顺利完成，但执行到 `loss.backward()` 时抛出错误：
-    `RuntimeError: one of the variables needed for gradient computation has been modified by an inplace operation: [torch.FloatTensor ...], which is output 0 of ReluBackward0 ...`
-    若改为 `y = self.proj(x); h = y + self.residual(F.relu(y))` 报错立即消失（而在另一处用 `torch.tanh` 时有时也会报同样错）。以下哪项机理诊断最准确？
+    残差块中 `h = F.relu(proj(x))` 后接 `h += residual(h)`。反传提示版本不匹配，换成非原地加法就正常。为什么？
   options:
     - id: A
       text: |-
-        PyTorch 严格禁止在任何带 `requires_grad=True` 的网络中出现 `+=` 操作，只要前向中包含 `+=` 就必然在 `backward()` 阶段抛错
+        任何需要梯度的计算都禁止使用原地加法
       is_correct: false
       misconception: |-
         并非所有 in-place 操作都会报错；只有当某个张量已被前向算子登记保存为反向计算所必需的输入/输出，且在反传前被原地修改导致版本计数器不匹配时才会触发报错。
     - id: B
       text: |-
-        `h += ...` 会把 `h` 从 FP32 隐式降级为 INT32 导致 `ReLU` 反向梯度失配，因此只需显式写成 `h += self.residual(act).float()` 即可修复
+        原地加法把 h 从浮点转为整数，显式转回浮点即可
       is_correct: false
       misconception: |-
         `+=` 不会改变浮点张量的 dtype，问题完全在于底层存储（Storage）的 Version Counter 递增，使反向核无法安全读到前向时未篡改的张量值。
     - id: C
       text: |-
-        `ReLU` 前向不需要保存任何数值，报错仅因 `h.pow(2).mean()` 内部误将 `h` 的内存地址覆盖写成了 `loss` 的标量结果
+        平方再求均值会把原张量的内存覆盖为标量损失
       is_correct: false
       misconception: |-
         `pow(2).mean()` 是标准非原地算子；真正依赖输入/输出符号掩码的是 `ReLU` 反向核，它需要保存输入或输出用于判断哪些位置导数为 1 或 0。
     - id: D
       text: |-
-        `relu(h)` 登记了张量引用以供反传计算导数掩码，后续 `h += ...` 改写底层存储并递增 Version Counter，反传校验版本不一致而拒绝继续
+        原地操作改写了反传所需的输出，版本计数随之变化
       is_correct: true
       rationale: |-
         PyTorch 为每个张量维护 `_version` 计数器；若前向算子将某张量加入 `saved_tensors` 供反传使用，之后任何 in-place 改写都会令版本号递增，反传时校验失败以防静默算出错误梯度。
   explanation: |-
-    PyTorch Autograd 的核心安全机制之一是**版本计数器（Version Counter）**：
-    - 每当某个算子在反传公式中需要用到前向的输入或输出张量时（例如 `ReLU` 反向需要判断值是否 `> 0`，`tanh` 反向需要用到输出 $1 - y^2$，`Linear` 反向需要保存输入 $x$），它会在计算图节点中记录该张量的引用以及**当时的 `_version` 快照**。
-    - 随后若执行了 `h += ...` 这类 in-place 写操作，虽然张量地址不变，底层 Storage 数据已被新值覆盖，PyTorch 会将 `_version` 递增。
-    - 调用 `loss.backward()` 时，Autograd 对比快照与当前 `_version`，发现不一致立刻抛出 `RuntimeError`——这是为了保护你，防止它默默用被篡改的数据算出看似正常实则完全失真的梯度！
-    - 修复原则：在可能被后续或前置算子 saved 的节点上使用非原地加法 `h = h + residual`（现代 PyTorch 编译器/激活重计算能更好地处理显存复用）。注意若怀疑哪个算子触发了版本冲突，可临时开启 `torch.autograd.set_detect_anomaly(True)` 精确定位。
+    ReLU 反传需要知道哪些位置的输出大于零。原地更新会改变已保存的输出，版本检查因此失败。改用 `y = h + residual(h)`，让加法产生新张量，保留原输出供反传使用。
   references:
     - 'PyTorch Docs: In-place operations with autograd'
   tags:
@@ -1117,7 +1081,7 @@
   difficulty: 2
   type: single_choice
   stem: |-
-    在实现多头注意力或机器人多相机 Token 拼接时，设张量 `x` 形状为 `(B, H, T, D)`（内存连续）。执行 `y = x.transpose(1, 2)` 得到形状 `(B, T, H, D)` 后，欲将其合并为 `(B, T, H * D)` 送入输出投影层。关于 `y.view(B, T, -1)`、`y.reshape(B, T, -1)` 与 `y.contiguous().view(B, T, -1)` 的区别，以下哪项正确？
+    连续张量 (B,H,T,D) 交换 H、T 后要合并末两维。`view`、`reshape` 和先 `contiguous` 再 `view` 有何区别？
   options:
     - id: A
       text: |-
@@ -1165,7 +1129,7 @@
   difficulty: 3
   type: code_debug
   stem: |-
-    下面是一段计算 Critic 价值回归（或一维标量动作损失）的 PyTorch 代码。程序运行零报错、Loss 曲线看似也在缓慢下降，但实际学到的预测值总是趋近于整个 batch 目标值的常数均值，完全无法拟合单个样本。请找出这段代码的核心根因。
+    Critic 的损失在降，预测却趋近整批目标的均值。下面的回归代码哪里写错了？
   code_snippet: |-
     import torch
     import torch.nn as nn
@@ -1235,7 +1199,7 @@
   difficulty: 4
   type: code_debug
   stem: |-
-    下面是一段手撕的多头/单头带掩码自注意力（Masked Self-Attention）实现，输入约束 `valid_mask[b, j] == True` 表示第 `b` 条序列的第 `j` 个 token 是**有效 token**（`False` 表示 padding）。测试时构造了一条包含 padding 且有极端全 padding 行的 batch（例如变长轨迹序列批量处理），发现不仅有效 token 之间的因果关注方向完全反了，而且全 padding 行的输出直接变成了 `NaN` 污染整个 batch。请定位全部两个核心根因。
+    `valid_mask` 为真表示有效。下面的注意力既看反了因果方向，又在全 padding 行产生 NaN。两处原因是什么？
   code_snippet: |-
     import math
     import torch
@@ -1295,3 +1259,452 @@
     - Mask Polarity
     - Softmax NaN
     - Padding
+
+- id: v3_mc_linalg_svd
+  domain_id: math_code
+  primary_node_id: mc_linalg_svd
+  type: single_choice
+  difficulty: 3
+  stem: 矩阵只有三个非零奇异值 4、3、1。若要保留至少 95% 的 Frobenius 范数平方，截断 SVD 最低保留几维？
+  options:
+    - id: A
+      text: 保留 1 维
+      is_correct: false
+      misconception: 第一维只保留了总能量的 16/26。
+    - id: B
+      text: 保留 3 维
+      is_correct: false
+      misconception: 全部保留符合比例，但并非最低秩。
+    - id: C
+      text: 保留 2 维
+      is_correct: true
+      rationale: 奇异值要先平方再相加。
+    - id: D
+      text: 保留 4 维
+      is_correct: false
+      misconception: 矩阵只有三个非零奇异方向。
+  explanation: 奇异值要先平方再相加。总能量为 26，最大一项占 16/26，前两项合计 25/26，约 96.2%，刚好超过要求。
+  tags:
+    - 数学核心
+    - 线性代数、SVD 与低秩结构
+
+- id: v3_mc_matrix_calc
+  domain_id: math_code
+  primary_node_id: mc_matrix_calc
+  type: single_choice
+  difficulty: 4
+  stem: 想用中心差分检验自动微分给出的 Hessian 向量积 Hv。取小正数 h，应比较哪两个量的差，再除以 2h？
+  options:
+    - id: A
+      text: x+hv 和 x−hv 处的梯度
+      is_correct: true
+      rationale: H 是梯度函数的雅可比，Hv 就是梯度沿 v 的方向导数。
+    - id: B
+      text: x+hv 和 x−hv 处的损失值
+      is_correct: false
+      misconception: 标量损失的方向导数是标量，不是目标向量。
+    - id: C
+      text: x+h 和 x−h 处各参数的平方
+      is_correct: false
+      misconception: 参数平方的变化没有用到损失函数。
+    - id: D
+      text: x+hv 和 x−hv 处的梯度范数
+      is_correct: false
+      misconception: 取范数会丢掉各分量的方向信息。
+  explanation: H 是梯度函数的雅可比，Hv 就是梯度沿 v 的方向导数。对梯度做中心差分即可核对，无需构造完整的二阶矩阵。
+  tags:
+    - 数学核心
+    - 矩阵微积分与 Jacobian/Hessian 传播
+
+- id: v3_mc_prob_info
+  domain_id: math_code
+  primary_node_id: mc_prob_info
+  type: single_choice
+  difficulty: 2
+  stem: 二分类标签为正，模型给正类的概率从 0.5 升到 0.75。用自然对数算，单样本交叉熵降低了多少？
+  options:
+    - id: A
+      text: 约 0.250
+      is_correct: false
+      misconception: 这是概率的增量，不是对数损失的变化。
+    - id: B
+      text: 约 0.693
+      is_correct: false
+      misconception: 这是更新前的交叉熵，没有减去新损失。
+    - id: C
+      text: 约 0.288
+      is_correct: false
+      misconception: 这是更新后的交叉熵，不是差值。
+    - id: D
+      text: 约 0.405
+      is_correct: true
+      rationale: 正类标签的交叉熵是负对数概率。
+  explanation: 正类标签的交叉熵是负对数概率。旧损失减新损失等于 ln(0.75/0.5)，即 ln(1.5)，约为 0.405。
+  tags:
+    - 数学核心
+    - 概率论、KL/ELBO 与信息论
+
+- id: v3_mc_sampling_mc
+  domain_id: math_code
+  primary_node_id: mc_sampling_mc
+  type: single_choice
+  difficulty: 4
+  stem: 四条轨迹的重要性权重是 1、1、1、9。用权重估计有效样本量 ESS，最接近多少条？
+  options:
+    - id: A
+      text: 4.00 条
+      is_correct: false
+      misconception: 这是原始轨迹数，只有等权时才等于有效样本量。
+    - id: B
+      text: 1.71 条
+      is_correct: true
+      rationale: 使用权重和的平方除以权重平方和，得到 144/84。
+    - id: C
+      text: 3.00 条
+      is_correct: false
+      misconception: 去掉最大权重再计数不是有效样本量的定义。
+    - id: D
+      text: 1.33 条
+      is_correct: false
+      misconception: 总权重除以最大权重没有计入其他权重的平方。
+  explanation: 使用权重和的平方除以权重平方和，得到 144/84。最后一条占了四分之三的权重，所以四条数据提供的信息远少于四条等权样本。
+  tags:
+    - 数学核心
+    - 采样、重参数化与蒙特卡洛方差缩减
+
+- id: v3_mc_optim_dynamics
+  domain_id: math_code
+  primary_node_id: mc_optim_dynamics
+  type: single_choice
+  difficulty: 4
+  stem: 标量损失为 5w²。无动量梯度下降从 w=1 开始，学习率固定为 0.2。迭代会怎样？
+  options:
+    - id: A
+      text: 第一步就抵达零点
+      is_correct: false
+      misconception: 一步到达零点对应学习率为零点一。
+    - id: B
+      text: 在 1 与 −1 之间交替
+      is_correct: true
+      rationale: 梯度是 10w，每一步都把 w 乘以 1−0.2×10=−1。
+    - id: C
+      text: 正负交替并逐步衰减
+      is_correct: false
+      misconception: 衰减要求更新倍率的绝对值小于一。
+    - id: D
+      text: 绝对值逐步增大并发散
+      is_correct: false
+      misconception: 这个学习率恰好位于稳定区的边界。
+  explanation: 梯度是 10w，每一步都把 w 乘以 1−0.2×10=−1。符号变化但幅度不变，损失恒为 5，不能仅凭损失恒定就断定没有更新。
+  tags:
+    - 优化与数值
+    - 优化动力学 (SGD / Momentum / AdamW)
+
+- id: v3_mc_numerical_stab
+  domain_id: math_code
+  primary_node_id: mc_numerical_stab
+  type: single_choice
+  difficulty: 4
+  stem: 两个类别的 logits 是 1000 和 999。要在 FP32 下算第二类的对数概率，哪个表达式既等价又不会溢出？
+  options:
+    - id: A
+      text: −log(1+exp(−1))
+      is_correct: false
+      misconception: 这是第一类的对数概率。
+    - id: B
+      text: 999−log(exp(1000)+exp(999))
+      is_correct: false
+      misconception: 形式正确，但指数项会先溢出。
+    - id: C
+      text: −1−log(1+exp(1))
+      is_correct: false
+      misconception: 先平移后又把指数差的符号写反了。
+    - id: D
+      text: −1−log(1+exp(−1))
+      is_correct: true
+      rationale: 把两个 logit 同时减去最大值 1000，概率不变。
+  explanation: 把两个 logit 同时减去最大值 1000，概率不变。新的分数是 0 和 −1，第二类减去对数归一化项即可，不会计算正的大指数。
+  tags:
+    - 优化与数值
+    - 数值稳定性与浮点表示 (LogSumExp / FP16 / BF16)
+
+- id: v3_mc_pytorch_autograd
+  domain_id: math_code
+  primary_node_id: mc_pytorch_autograd
+  type: single_choice
+  difficulty: 1
+  stem: 标量 x 需要梯度，初值为 3，且从未反传。执行 y=x*x 和 y.backward() 后，x.grad 是多少？
+  options:
+    - id: A
+      text: 数值为 6
+      is_correct: true
+      rationale: 平方函数的导数为 2x。
+    - id: B
+      text: 数值为 9
+      is_correct: false
+      misconception: 这是前向计算的结果，不是导数。
+    - id: C
+      text: 数值为 3
+      is_correct: false
+      misconception: 两个因子都依赖输入，需要相加两条梯度路径。
+    - id: D
+      text: 仍然为 None
+      is_correct: false
+      misconception: 需要梯度的叶子张量会在反传后得到梯度。
+  explanation: 平方函数的导数为 2x。也可以把乘法看成两条路径，每条贡献 3，反传时累加在同一叶子张量上。
+  tags:
+    - PyTorch 手撕
+    - PyTorch Autograd 机制与计算图陷阱
+
+- id: v3_mc_tensor_broadcast_attention
+  domain_id: math_code
+  primary_node_id: mc_tensor_broadcast_attention
+  type: single_choice
+  difficulty: 1
+  stem: 特征张量形状是 (8,16,32)。希望每个样本的 16 个时间步各乘一个标量，权重该整理成哪种形状？
+  options:
+    - id: A
+      text: (8,1,32)
+      is_correct: false
+      misconception: 这会让每个特征通道拥有权重，而非每个时间步。
+    - id: B
+      text: (1,16,32)
+      is_correct: false
+      misconception: 这种权重在整个批次共享，不能区分样本。
+    - id: C
+      text: (8,16,1)
+      is_correct: true
+      rationale: 前两维分别对齐样本和时间，只在最后的特征维广播。
+    - id: D
+      text: (8,1,1)
+      is_correct: false
+      misconception: 每条样本只有一个权重，无法按步调整。
+  explanation: 前两维分别对齐样本和时间，只在最后的特征维广播。同一步的 32 个通道因此使用同一个标量，不同步仍能独立加权。
+  tags:
+    - PyTorch 手撕
+    - 张量广播、Stride/View 与手撕 Attention 陷阱
+
+- id: v4_mc_linalg_svd
+  domain_id: math_code
+  primary_node_id: mc_linalg_svd
+  difficulty: 2
+  type: single_choice
+  stem: 矩阵 W 把三维关节指令映到二维，秩为 2。已知紧致 SVD 的两个右奇异向量。怎样选非零增量 Δx，使 WΔx=0？
+  options:
+    - id: A
+      text: 沿最大奇异值的右奇异向量选取
+      is_correct: false
+      misconception: 把信号通过最强的方向误当成抑制信号
+    - id: B
+      text: 从两个右奇异向量的正交补中选取
+      is_correct: true
+      rationale: 非零奇异值对应的右奇异向量张成行空间，其正交补就是零空间。
+    - id: C
+      text: 沿最小非零奇异值的右奇异向量选取
+      is_correct: false
+      misconception: 把增益最小的非零方向等同于零空间
+    - id: D
+      text: 取两个右奇异向量之差作为指令
+      is_correct: false
+      misconception: 认为正负系数能抵消不同的输出方向
+  explanation: 在 SVD 中，两个非零右奇异向量的坐标分别被对应奇异值放大或缩小，再沿两个正交的左奇异方向输出。因此只要指令在任一保留方向上有分量，线性输出就不为零；二者的正交补正好是权重矩阵的零空间。
+  tags:
+    - SVD
+    - 零空间
+
+- id: v4_mc_matrix_calc
+  domain_id: math_code
+  primary_node_id: mc_matrix_calc
+  difficulty: 3
+  type: single_choice
+  stem: 标量残差 r(w)=w²−1，损失为 r(w)²/2。在 w=0 处，精确 Hessian 与高斯–牛顿近似分别是多少？
+  options:
+    - id: A
+      text: 精确值 0，近似值 0
+      is_correct: false
+      misconception: 把驻点处一阶梯度为零误当成曲率为零
+    - id: B
+      text: 精确值 2，近似值 0
+      is_correct: false
+      misconception: 计算残差二阶项时忽略了残差的负号
+    - id: C
+      text: 精确值 −2，近似值 4
+      is_correct: false
+      misconception: 用残差的二阶导替代近似中的一阶导
+    - id: D
+      text: 精确值 −2，近似值 0
+      is_correct: true
+      rationale: 精确曲率含残差二阶项，而高斯–牛顿只保留残差一阶导的平方。
+  explanation: 对损失求两次导，曲率包含残差一阶导的平方，以及残差乘残差二阶导。此处残差、一阶导、二阶导依次为 −1、0、2，精确曲率为 −2。高斯–牛顿只保留第一项，所以看不到这个驻点处的负曲率。
+  tags:
+    - Hessian
+    - 高斯牛顿
+
+- id: v4_mc_prob_info
+  domain_id: math_code
+  primary_node_id: mc_prob_info
+  difficulty: 3
+  type: single_choice
+  stem: 策略 P、Q 都有 90% 的时间在接近，10% 在夹取。两阶段动作分布的条件 KL(P‖Q) 分别为 0.2、1.2。阶段与动作的联合 KL 是多少？
+  options:
+    - id: A
+      text: 联合 KL 为 0.30
+      is_correct: true
+      rationale: 阶段边缘项为零，两个条件 KL 按实际阶段概率加权。
+    - id: B
+      text: 联合 KL 为 0.70
+      is_correct: false
+      misconception: 把按发生频率加权误当成按阶段等权
+    - id: C
+      text: 联合 KL 为 1.10
+      is_correct: false
+      misconception: 对换了夹取阶段和接近阶段的概率
+    - id: D
+      text: 联合 KL 为 1.40
+      is_correct: false
+      misconception: 直接累加条件 KL，漏掉阶段概率权重
+  explanation: 联合 KL 可以拆成阶段边缘 KL 和各阶段动作条件 KL 的加权平均。两种策略的阶段概率一样，边缘项为零。接近阶段贡献 0.9×0.2，夹取阶段贡献 0.1×1.2，合计为 0.30。
+  tags:
+    - KL链式法则
+    - 条件分布
+
+- id: v4_mc_sampling_mc
+  domain_id: math_code
+  primary_node_id: mc_sampling_mc
+  difficulty: 3
+  type: single_choice
+  stem: 用两次函数求值估计标准正态 Z 的 E[Z²]。独立方案取两个独立样本，反向方案取 Z 和 −Z，都对两个平方取均值。估计方差怎样比较？
+  options:
+    - id: A
+      text: 反向方案是独立方案的一半
+      is_correct: false
+      misconception: 把原始样本的负相关直接套到平方值上
+    - id: B
+      text: 两种方案的方差一样大
+      is_correct: false
+      misconception: 只看每项边缘分布相同，忽略成对依赖
+    - id: C
+      text: 反向方案是独立方案的两倍
+      is_correct: true
+      rationale: 两个平方相等，反向方案只相当于一个独立的平方样本。
+    - id: D
+      text: 反向方案的方差降为零
+      is_correct: false
+      misconception: 把一对样本的一次项抵消误用到平方项
+  explanation: 平方是偶函数，Z 与 −Z 的平方完全相同，求均值并不会增加有效的独立样本数。单个标准正态平方的方差为 2，而两个独立平方取平均的方差为 1。反向采样能否降方差，要看变换后的函数值之间的协方差。
+  tags:
+    - 蒙特卡洛
+    - 反向采样
+
+- id: v4_mc_optim_dynamics
+  domain_id: math_code
+  primary_node_id: mc_optim_dynamics
+  difficulty: 2
+  type: single_choice
+  stem: 动量更新为 v←0.9v+g，w←w−0.1v。上一步的 v 为 2，这一步的梯度 g 为 −1。这一步的 w 如何变化？
+  options:
+    - id: A
+      text: 参数 w 增加 0.10
+      is_correct: false
+      misconception: 只按当前负梯度更新，漏掉过去的动量
+    - id: B
+      text: 参数 w 增加 0.08
+      is_correct: false
+      misconception: 算出了新动量却用加法更新参数
+    - id: C
+      text: 参数 w 减少 0.18
+      is_correct: false
+      misconception: 只衰减旧动量，漏加本步的负梯度
+    - id: D
+      text: 参数 w 减少 0.08
+      is_correct: true
+      rationale: 新速度为正的 0.8，参数沿其相反方向更新。
+  explanation: 先衰减旧动量，再加入本步梯度，得到 v=0.9×2−1=0.8。参数减去学习率乘新动量，所以本步下降 0.08。当前梯度虽然为负，但旧动量尚未被抵消，参数仍继续沿原方向移动。
+  tags:
+    - 动量SGD
+    - 更新方向
+
+- id: v4_mc_numerical_stab
+  domain_id: math_code
+  primary_node_id: mc_numerical_stab
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 一批 FP32 数值约为 10⁵，样本相差约 0.1。用均方减去均值的平方计算方差，偶尔得到负数。保持 FP32，哪种改写最针对根因？
+  options:
+    - id: A
+      text: 对样本的平方偏差取平均
+      is_correct: true
+      rationale: 中心化后直接累加偏差平方，避开两个大数相减。
+    - id: B
+      text: 先除以均值，再用两个原始矩做差
+      is_correct: false
+      misconception: 缩放不消除两个近等原始矩相减的消去
+    - id: C
+      text: 先按原式求差，再把负值截断为零
+      is_correct: false
+      misconception: 仅修正了负值，无法补回相减丢失的精度
+    - id: D
+      text: 先求原始矩，再对均方加上小常数
+      is_correct: false
+      misconception: 把消去误当成零分母问题，加偏置并不能恢复精度
+  explanation: 均方和均值平方都约为 10¹⁰，真实方差比它们小得多。两个大项各自舍入后再相减，舍入误差容易盖过结果，甚至使符号翻转。先求均值，再平方并平均各样本的偏差，不必从两个近等的大数里提取方差。
+  tags:
+    - FP32
+    - 消去误差
+    - 数值稳定
+
+- id: v4_mc_pytorch_autograd
+  domain_id: math_code
+  primary_node_id: mc_pytorch_autograd
+  difficulty: 2
+  type: single_choice
+  stem: 将线性层的权重和偏置设为不需要梯度，输入 x 来自待训练的编码器。其余计算保留自动微分图。反传下游损失时，冻结操作本身有什么效果？
+  options:
+    - id: A
+      text: 线性层参数和编码器参数都停止接收梯度
+      is_correct: false
+      misconception: 把不求本层参数梯度当作关闭整个前向图
+    - id: B
+      text: 线性层参数照常求梯度，编码器不接收梯度
+      is_correct: false
+      misconception: 混淆了冻结本层参数与分离输入张量
+    - id: C
+      text: 线性层参数不求梯度，编码器仍能接收梯度
+      is_correct: true
+      rationale: 冻结不会阻止自动微分用固定权重计算对输入的梯度。
+    - id: D
+      text: 线性层参数和编码器参数都照常接收梯度
+      is_correct: false
+      misconception: 将冻结参数误解为仅从优化器中排除参数
+  explanation: 冻结线性层会跳过对其权重和偏置的求导，但层的输出仍依赖来自编码器的输入。自动微分可以用固定权重的转置把上游梯度传给输入，进而传入编码器；冻结和在无梯度上下文中执行整层不是同一个操作。
+  tags:
+    - Autograd
+    - 冻结参数
+
+- id: v4_mc_tensor_broadcast_attention
+  domain_id: math_code
+  primary_node_id: mc_tensor_broadcast_attention
+  difficulty: 3
+  type: scenario_diagnosis
+  stem: 注意力 logits 形状为 (B,H,Tq,Tk)。B=H>1 时，键掩码 (B,1,Tk) 广播不报错，却把别的样本也遮了。应改成什么形状？
+  options:
+    - id: A
+      text: 广播形状设为 (1,B,1,Tk)
+      is_correct: false
+      misconception: 把样本维放到了多头注意力的头轴
+    - id: B
+      text: 广播形状设为 (B,1,1,Tk)
+      is_correct: true
+      rationale: 样本维与 logits 最左轴对齐，单例维覆盖各头和查询。
+    - id: C
+      text: 广播形状设为 (B,1,Tk,1)
+      is_correct: false
+      misconception: 把键掩码放到了查询轴而非键轴
+    - id: D
+      text: 广播形状设为 (1,1,B,Tk)
+      is_correct: false
+      misconception: 把样本掩码与查询位置建立了错误的对应
+  explanation: 广播从最右轴开始对齐，三维掩码被当成 (1,B,1,Tk)，因此样本编号实际对齐了头编号。头数刚好等于批大小时不报错，却让掩码沿错误的轴广播。保留显式样本轴，并给头和查询各留一维即可。
+  tags:
+    - 广播
+    - 注意力掩码

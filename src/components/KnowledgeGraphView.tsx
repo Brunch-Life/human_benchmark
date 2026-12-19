@@ -13,7 +13,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { classifyNodeQuadrant, getMasteryBadgeKind } from '../engine/catEngine';
+import { classifyNodeQuadrant, describeNodeProgress, isFailedRung } from '../engine/catEngine';
 import {
   getDirectDependents,
   getDirectPrerequisites,
@@ -22,6 +22,7 @@ import {
 import { buildNodeStudyPrompt } from '../engine/studyPrompt';
 import {
   DIFFICULTY_LABELS,
+  RUNG_LABEL,
   QUADRANT_META,
   type ConceptNode,
   type DomainId,
@@ -34,6 +35,7 @@ interface KnowledgeGraphViewProps {
   bundle: QuestionBankBundle;
   dag: DagIndex;
   nodeStates: Record<string, NodeState>;
+  answeredIds: Set<string>;
   onDrillNode: (nodeId: string) => void;
   onRetestNode: (nodeId: string) => void;
 }
@@ -42,6 +44,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   bundle,
   dag,
   nodeStates,
+  answeredIds,
   onDrillNode,
   onRetestNode,
 }) => {
@@ -89,34 +92,26 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const activeNode = activeNodeId ? bundle.nodeMap[activeNodeId] : null;
   const activeState = activeNodeId ? nodeStates[activeNodeId] : null;
 
+  const remainingCount = activeNodeId ? bundle.questions.filter(q =>
+    q.primary_node_id === activeNodeId && !answeredIds.has(q.id)
+  ).length : 0;
+
   const renderRungPills = (nodeId: string, st: NodeState) => {
     const rungs = rungsByNode.get(nodeId) ?? [];
     return (
       <div className="flex items-center gap-1">
         {rungs.map((d) => {
           const outcome = st.rungResults?.[d];
-          const cls =
-            outcome === 'pass'
-              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-              : outcome === 'shaky'
-                ? 'border-amber-300 bg-amber-50 text-amber-800'
-                : outcome === 'fail'
-                  ? 'border-rose-300 bg-rose-50 text-rose-800'
-                  : 'border-slate-200 bg-slate-50 text-slate-400';
-          const mark =
-            outcome === 'pass' ? '✓' : outcome === 'shaky' ? '~' : outcome === 'fail' ? '✗' : '·';
+          const failed = outcome && isFailedRung(outcome);
+          const cls = !outcome ? 'border-slate-200 bg-slate-50 text-slate-400'
+            : outcome === 'pass' ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+            : failed ? 'border-rose-300 bg-rose-50 text-rose-800'
+            : 'border-amber-300 bg-amber-50 text-amber-800';
+          const mark = !outcome ? '·' : outcome === 'pass' ? '✓' : failed ? '✗' : '~';
           return (
             <span
               key={d}
-              title={`${DIFFICULTY_LABELS[d] ?? `L${d}`}：${
-                outcome === 'pass'
-                  ? '已通过'
-                  : outcome === 'shaky'
-                    ? '模糊/疑似蒙对'
-                    : outcome === 'fail'
-                      ? '失分/跳过'
-                      : '未测'
-              }`}
+              title={`${DIFFICULTY_LABELS[d]}：${outcome ? RUNG_LABEL[outcome] : '未测'}`}
               className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${cls}`}
             >
               L{d} {mark}
@@ -129,8 +124,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
   const renderNodePill = (node: ConceptNode) => {
     const st = nodeStates[node.id];
-    const quad = classifyNodeQuadrant(st);
-    const badgeKind = getMasteryBadgeKind(st);
+    const { quadrant: quad, label, detail } = describeNodeProgress(st);
     const domain = bundle.domainMap[node.domain_id];
     const isSelected = activeNodeId === node.id;
 
@@ -177,23 +171,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
           {renderRungPills(node.id, st)}
-          <div className="flex items-center gap-1 text-[10px]">
-            {badgeKind === 'inferred_mastered' && (
-              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700 border border-emerald-200">
-                印证掌握
-              </span>
-            )}
-            {st.luckyHitFlag && (
-              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700 border border-amber-200">
-                疑似蒙对
-              </span>
-            )}
-            {st.misconceptions.some((m) => m.isConfident) && (
-              <span className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-700 border border-rose-200">
-                高危误区
-              </span>
-            )}
-          </div>
+          <span title={detail} className={`rounded border px-1.5 py-0.5 text-[11px] ${QUADRANT_META[quad].badgeClass}`}>
+            {label}
+          </span>
         </div>
       </button>
     );
@@ -264,10 +244,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700"
           >
             <option value="all">全部象限</option>
-            <option value="mastered">扎实掌握区</option>
-            <option value="shaky">疑似蒙对/模糊区</option>
-            <option value="blind_spot">明确盲区</option>
-            <option value="unexplored">尚未探测区</option>
+            {Object.entries(QUADRANT_META).map(([key, meta]) => (
+              <option key={key} value={key}>{meta.label}</option>
+            ))}
           </select>
 
           <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
@@ -403,15 +382,15 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
               {activeNode.description}
             </p>
 
-            {/* 3-Rung Mastery Ladder */}
+            {/* Latest direct results */}
             <div className="mt-3 rounded-xl bg-slate-50 p-3 border border-slate-100 space-y-2">
               <div className="text-[11px] font-semibold text-slate-700">
-                3 阶掌握梯子（L1 入门 → L4 博士深水区）
+                {describeNodeProgress(activeState).label} · {describeNodeProgress(activeState).detail}
               </div>
               {renderRungPills(activeNode.id, activeState)}
               <div className="grid grid-cols-3 gap-2 pt-1 text-center">
                 <div>
-                  <div className="text-[10px] text-slate-500">估计掌握度</div>
+                  <div className="text-[10px] text-slate-500">能力估计</div>
                   <div className="font-mono text-sm font-bold text-slate-900">
                     {Math.round(activeState.mastery * 100)}%
                   </div>
@@ -520,13 +499,13 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             {activeState.misconceptions.length > 0 && (
               <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50/60 p-3">
                 <div className="text-xs font-bold text-rose-800 mb-1.5">
-                  已触发认知误区 ({activeState.misconceptions.length})
+                  历史错选 ({activeState.misconceptions.length})
                 </div>
                 <ul className="space-y-1.5 text-[11px] text-rose-700">
                   {activeState.misconceptions.map((m, idx) => (
                     <li key={idx}>
                       <span className="font-mono font-semibold">
-                        [{m.questionId}{m.isConfident ? '·高危' : ''}]
+                        [{m.questionId}{m.isConfident ? '·当时有把握' : ''}]
                       </span>{' '}
                       {m.misconceptions.join('；')}
                     </li>
@@ -558,11 +537,12 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  disabled={remainingCount === 0}
                   onClick={() => onDrillNode(activeNode.id)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" />
-                  继续未测阶梯
+                  {remainingCount === 0 ? '已全部作答' : `继续未测题（${remainingCount}）`}
                 </button>
                 <button
                   type="button"
@@ -570,7 +550,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  3 题阶梯重测
+                  {rungsByNode.get(activeNode.id)?.length} 题阶梯重测
                 </button>
               </div>
             </div>

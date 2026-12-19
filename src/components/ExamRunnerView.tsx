@@ -15,6 +15,7 @@ import type {
   FeedbackTiming,
   LLMConfig,
   LLMProbeRecord,
+  NodeState,
   QuestionBankBundle,
   QuestionCritique,
 } from '../types/benchmark';
@@ -24,6 +25,7 @@ import { QuestionCard } from './QuestionCard';
 interface ExamRunnerViewProps {
   bundle: QuestionBankBundle;
   session: ActiveSession;
+  nodeStates: Record<string, NodeState>;
   critiques: Record<string, QuestionCritique>;
   llmConfig: LLMConfig;
   onSubmitAnswer: (
@@ -44,6 +46,7 @@ interface ExamRunnerViewProps {
 export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
   bundle,
   session,
+  nodeStates,
   critiques,
   llmConfig,
   onSubmitAnswer,
@@ -165,7 +168,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
         ? '七科均衡自适应摸底'
         : '具身主线自适应探查'
       : session.mode === 'targeted_deep_dive'
-        ? '阶梯专项深潜 / 复测'
+        ? session.topic ? '专题 · ' + session.topic : '专项练习 / 复测'
         : `同卷对标 · ${session.seed}`;
 
   const handleToggleOption = (canonicalId: string) => {
@@ -290,6 +293,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
           displayedOptions={displayedOptions}
           node={node}
           record={submitted}
+          nodeState={nodeStates[question.primary_node_id]}
           existingCritique={critiques[question.id]}
           llmConfig={llmConfig}
           isLastQuestion={isLast}

@@ -6,6 +6,7 @@ import type {
 } from '../types/benchmark';
 import {
   classifyNodeQuadrant,
+  restoreRungDetails,
   computeCalibrationAccuracy,
   computeDomainSummaries,
   createInitialNodeStates,
@@ -115,6 +116,7 @@ export function migrateArchiveToProfile(
   }
 
   const history = Array.isArray(parsed.history) ? parsed.history : [];
+  restoreRungDetails(mergedStates, history);
   const answeredSet = new Set<string>([
     ...history.map((h) => h.questionId),
     ...(Array.isArray(parsed.cookieStats?.answeredQuestionIds)
@@ -293,20 +295,20 @@ export function buildAIOptimizationPrompt(
     `- 已作答总题数：${getTotalAnsweredCount(profile)}，置信度校准准确率：${Math.round(
       computeCalibrationAccuracy(profile.history, profile.cookieStats) * 100
     )}%`,
-    `- 四象限分布：扎实掌握 ${quadrants.mastered} | 模糊/疑似蒙对 ${quadrants.shaky} | 明确盲区 ${quadrants.blind_spot} | 尚未探测 ${quadrants.unexplored}`,
+    `- 四象限分布：已通过 ${quadrants.mastered} | 待复核 ${quadrants.shaky} | 待补习 ${quadrants.blind_spot} | 未测 ${quadrants.unexplored}`,
     '- 各领域掌握度：',
     ...domainSummaries.map(
       (d) =>
-        `  - ${d.name} (${d.domainId}): ${Math.round(d.mastery * 100)}% (已测 ${d.answeredCount} 题, 盲区 ${d.blindSpotCount}, 模糊 ${d.shakyCount}, 未测 ${d.unexploredCount})`
+        `  - ${d.name} (${d.domainId}): ${Math.round(d.mastery * 100)}% (已测 ${d.answeredCount} 题, 盲区 ${d.blindSpotCount}, 待复核 ${d.shakyCount}, 未测 ${d.unexploredCount})`
     ),
     '',
-    '### 需优先核验/扩题的薄弱与模糊节点',
+    '### 需优先核验/扩题的薄弱与待复核节点',
     ...(weakNodes.length > 0
       ? weakNodes.map(
           (x) =>
-            `- \`${x.n.id}\` (${x.n.title}): ${x.q === 'blind_spot' ? '盲区' : '模糊'}, mastery=${Math.round(x.st.mastery * 100)}%`
+            `- \`${x.n.id}\` (${x.n.title}): ${x.q === 'blind_spot' ? '盲区' : '待复核'}, mastery=${Math.round(x.st.mastery * 100)}%`
         )
-      : ['- 暂无已测薄弱节点，请优先覆盖尚未探测节点。']),
+      : ['- 暂无已测薄弱节点，请优先覆盖未测节点。']),
     '',
     '### 单题实时反馈汇总',
     ...(critiques.length > 0

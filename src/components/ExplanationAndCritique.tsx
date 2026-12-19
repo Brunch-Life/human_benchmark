@@ -1,3 +1,4 @@
+import { describeNodeProgress } from '../engine/catEngine';
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -21,6 +22,7 @@ import {
   CRITIQUE_LABELS,
   type AnswerRecord,
   type ConceptNode,
+  type NodeState,
   type CritiqueTag,
   type LLMConfig,
   type LLMProbeMessage,
@@ -29,13 +31,14 @@ import {
   type QuestionItem,
   type ResponseVerdict,
 } from '../types/benchmark';
-import { MathMarkdown } from './MathMarkdown';
+import { MathMarkdown, QuestionReferences } from './MathMarkdown';
 
 interface ExplanationAndCritiqueProps {
   question: QuestionItem;
   displayedOptions: DisplayedOption[];
   node?: ConceptNode;
   record: AnswerRecord;
+  nodeState: NodeState;
   existingCritique?: QuestionCritique;
   llmConfig: LLMConfig;
   isLastQuestion: boolean;
@@ -47,41 +50,35 @@ interface ExplanationAndCritiqueProps {
 
 const VERDICT_META: Record<
   ResponseVerdict,
-  { label: string; desc: string; boxClass: string; icon: React.ReactNode }
+  { label: string; boxClass: string; icon: React.ReactNode }
 > = {
   solid_hit: {
-    label: '扎实命中 (Solid Hit)',
-    desc: '高把握且完全正确，该节点掌握度大幅提升并向先修节点传递正置信。',
+    label: '答对了',
     boxClass: 'border-emerald-200 bg-emerald-50 text-emerald-900',
     icon: <CheckCircle2 className="h-5 w-5 text-emerald-600" />,
   },
   lucky_or_shaky_hit: {
-    label: '疑似蒙对 / 概念不稳',
-    desc: '虽然选对了，但置信度较低；已标记为模糊区，后续可能二次核验。',
+    label: '答对了，但没把握',
     boxClass: 'border-amber-200 bg-amber-50 text-amber-900',
     icon: <Sparkles className="h-5 w-5 text-amber-600" />,
   },
   partial_hit: {
-    label: '多选部分命中',
-    desc: '零错选但存在漏选，已记录部分分并提示补齐边界条件。',
+    label: '漏选，得部分分',
     boxClass: 'border-amber-200 bg-amber-50 text-amber-900',
     icon: <HelpCircle className="h-5 w-5 text-amber-600" />,
   },
   confident_misconception: {
-    label: '高危认知误区 (Confident Error)',
-    desc: '高把握但答错！这是最具诊断价值的信号，建议直接复制盲区找 AI 彻底讲透。',
+    label: '有把握，但答错了',
     boxClass: 'border-rose-300 bg-rose-50 text-rose-900',
     icon: <AlertTriangle className="h-5 w-5 text-rose-600" />,
   },
   clean_blind_spot: {
-    label: '明确知识盲区',
-    desc: '低把握失分，校准度良好；已停止升阶并准备追查上游先修基础。',
+    label: '答错了',
     boxClass: 'border-rose-200 bg-rose-50/70 text-rose-900',
     icon: <HelpCircle className="h-5 w-5 text-rose-500" />,
   },
   clean_dont_know: {
-    label: '诚实跳过 (零猜测污染)',
-    desc: '明智地避免了随机猜测对能力图谱的噪声干扰，已精准标记为待补齐盲区。',
+    label: '已跳过',
     boxClass: 'border-slate-300 bg-slate-100 text-slate-800',
     icon: <HelpCircle className="h-5 w-5 text-slate-600" />,
   },
@@ -92,6 +89,7 @@ export const ExplanationAndCritique: React.FC<ExplanationAndCritiqueProps> = ({
   displayedOptions,
   node,
   record,
+  nodeState,
   existingCritique,
   llmConfig,
   isLastQuestion,
@@ -130,6 +128,9 @@ export const ExplanationAndCritique: React.FC<ExplanationAndCritiqueProps> = ({
   }, [question.id, record.id, existingCritique, record.llmProbeResult]);
 
   const vMeta = VERDICT_META[record.verdict];
+  const verdict = record.verdict === 'lucky_or_shaky_hit' && record.confidence === 'guess'
+    ? '猜对了' : vMeta.label;
+  const progress = describeNodeProgress(nodeState);
 
   const handleCopyStudyPrompt = () => {
     const prompt = buildQuestionStudyPrompt(question, node, record, displayedOptions);
@@ -175,7 +176,7 @@ export const ExplanationAndCritique: React.FC<ExplanationAndCritiqueProps> = ({
         llmConfig,
         question,
         node?.title ?? question.primary_node_id,
-        vMeta.label,
+        verdict,
         updatedHistory
       );
       const nextMsgs: LLMProbeMessage[] = [
@@ -208,8 +209,8 @@ export const ExplanationAndCritique: React.FC<ExplanationAndCritiqueProps> = ({
         <div className="flex items-start gap-3 flex-1 min-w-0">
           <div className="mt-0.5 shrink-0">{vMeta.icon}</div>
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-bold">{vMeta.label}</div>
-            <p className="mt-0.5 text-xs opacity-90">{vMeta.desc}</p>
+            <div className="text-sm font-bold">{verdict}</div>
+            <p className="mt-0.5 text-xs opacity-90">考点：{progress.label} · {progress.detail}</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -227,7 +228,7 @@ export const ExplanationAndCritique: React.FC<ExplanationAndCritiqueProps> = ({
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" />
-                复制本题盲区给 AI 讲透
+                复制本题给 AI
               </>
             )}
           </button>
@@ -242,57 +243,34 @@ export const ExplanationAndCritique: React.FC<ExplanationAndCritiqueProps> = ({
         </div>
       </div>
 
-      {/* Explanation & Per-option breakdown (matching shuffled display order!) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-        <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-          <BookOpen className="h-4 w-4 text-indigo-600" />
-          深度解析与底层机理
-        </div>
-        <div className="text-sm text-slate-700 leading-relaxed">
-          <MathMarkdown content={question.explanation} />
-        </div>
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+        {displayedOptions.filter(({ option, canonicalId }) =>
+          option.is_correct || record.selectedOptionIds.includes(canonicalId)
+        ).map(({ option, displayLabel }) => (
+          <div key={displayLabel} className="text-sm leading-relaxed text-slate-700">
+            <strong className={option.is_correct ? 'text-emerald-700' : 'text-rose-700'}>
+              {displayLabel} {option.is_correct ? '正确' : '误选'}：
+            </strong>
+            <MathMarkdown inline content={(option.is_correct ? option.rationale : option.misconception) ?? option.text} />
+          </div>
+        ))}
+        <details key={record.id} className="space-y-3">
+          <summary className="cursor-pointer text-sm font-semibold text-indigo-700">
+            <BookOpen className="inline h-4 w-4" /> 详细解析与其余选项
+          </summary>
+          <div className="text-sm text-slate-700 leading-relaxed">
+            <MathMarkdown content={question.explanation} />
+          </div>
 
-        <div className="border-t border-slate-100 pt-3">
-          <div className="text-xs font-semibold text-slate-600 mb-2">
-            逐项误区与正选理由拆解（按上方已打乱序号对应）
-          </div>
-          <div className="space-y-2">
-            {displayedOptions.map(({ displayLabel, canonicalId, option: opt }) => {
-              const picked = record.selectedOptionIds.includes(canonicalId);
-              return (
-                <div
-                  key={canonicalId}
-                  className={`rounded-xl border p-3 text-xs leading-relaxed ${
-                    opt.is_correct
-                      ? 'border-emerald-200 bg-emerald-50/50 text-emerald-900'
-                      : picked
-                        ? 'border-rose-200 bg-rose-50/60 text-rose-900'
-                        : 'border-slate-100 bg-slate-50/60 text-slate-600'
-                  }`}
-                >
-                  <span className="font-mono font-bold mr-1.5">
-                    {displayLabel} ({opt.is_correct ? '正确' : picked ? '误选' : '干扰项'}):
-                  </span>
-                  <MathMarkdown
-                    inline
-                    content={
-                      opt.is_correct
-                        ? opt.rationale ?? '核心正确机理。'
-                        : opt.misconception ?? '与严谨机理不符。'
-                    }
-                  />
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {question.references && question.references.length > 0 && (
-          <div className="border-t border-slate-100 pt-3 text-[11px] text-slate-500">
-            <span className="font-semibold text-slate-600">参考论文/资料：</span>
-            {question.references.join(' · ')}
-          </div>
-        )}
+          {displayedOptions.filter(({ option, canonicalId }) =>
+            !option.is_correct && !record.selectedOptionIds.includes(canonicalId)
+          ).map(({ displayLabel, option }) => (
+            <div key={displayLabel} className="text-xs text-slate-600 leading-relaxed">
+              <b>{displayLabel}：</b><MathMarkdown inline content={option.misconception ?? option.text} />
+            </div>
+          ))}
+          <QuestionReferences references={question.references} />
+        </details>
       </div>
 
       {/* Real-time Critique */}
@@ -300,7 +278,7 @@ export const ExplanationAndCritique: React.FC<ExplanationAndCritiqueProps> = ({
         <div className="flex items-center justify-between mb-2.5">
           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
             <Flag className="h-3.5 w-3.5 text-amber-500" />
-            单题实时吐槽 / 考卷优化标记（汇总进反馈包供持续迭代）
+            题目反馈
           </div>
           {savedNotice && (
             <span className="text-[11px] font-medium text-emerald-600">

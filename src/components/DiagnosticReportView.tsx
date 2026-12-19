@@ -18,6 +18,7 @@ import {
   computeDomainSummaries,
   getOverallQuadrantCounts,
   getTotalAnsweredCount,
+  hasFullMastery,
 } from '../engine/catEngine';
 import {
   buildAIOptimizationPrompt,
@@ -83,6 +84,7 @@ export const DiagnosticReportView: React.FC<DiagnosticReportViewProps> = ({
   );
   const quadrants = getOverallQuadrantCounts(profile.nodeStates);
   const totalAnswered = getTotalAnsweredCount(profile);
+  const fullCount = Object.values(profile.nodeStates).filter(hasFullMastery).length;
   const calibration = computeCalibrationAccuracy(profile.history, profile.cookieStats);
   const milestones = profile.milestones ?? [];
 
@@ -382,13 +384,16 @@ export const DiagnosticReportView: React.FC<DiagnosticReportViewProps> = ({
                     {quadrants[q]}
                   </div>
                 </div>
+                {q === 'mastered' && (
+                  <span className="mt-2 text-[11px] text-emerald-700">其中全阶掌握 {fullCount}</span>
+                )}
                 {q !== 'mastered' && quadrants[q] > 0 && (
                   <button
                     type="button"
                     onClick={() => onDrillQuadrant(q)}
                     className="mt-2 text-left text-[11px] font-semibold text-indigo-600 hover:underline"
                   >
-                    一键清扫此象限 →
+                    练习这组考点 →
                   </button>
                 )}
               </div>
@@ -401,10 +406,10 @@ export const DiagnosticReportView: React.FC<DiagnosticReportViewProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500">
                   <th className="py-2 text-left font-semibold">领域</th>
-                  <th className="py-2 text-right font-semibold">掌握度</th>
+                  <th className="py-2 text-right font-semibold">能力估计</th>
                   <th className="py-2 text-right font-semibold">不确定度</th>
                   <th className="py-2 text-right font-semibold">直测题数</th>
-                  <th className="py-2 text-right font-semibold">掌握/模糊/盲区/未测</th>
+                  <th className="py-2 text-right font-semibold">通过/复核/补习/未测</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -495,7 +500,7 @@ export const DiagnosticReportView: React.FC<DiagnosticReportViewProps> = ({
                           {ms.label}
                         </span>
                         <span className="text-[11px] text-slate-500 shrink-0">
-                          {ms.totalAnswered} 题 · 掌{ms.quadrants.mastered}/模{ms.quadrants.shaky}/盲{ms.quadrants.blind_spot}
+                          {ms.totalAnswered} 题 · 过{ms.quadrants.mastered}/复{ms.quadrants.shaky}/补{ms.quadrants.blind_spot}
                         </span>
                       </label>
                       <button
@@ -519,7 +524,7 @@ export const DiagnosticReportView: React.FC<DiagnosticReportViewProps> = ({
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900">
-            四象限知识边界与先修依赖图谱（点击任意节点查看 3 阶掌握梯子、复制补课 Prompt 或重测）
+            四象限知识边界与先修依赖图谱（点击任意节点查看 分档结果、复制补课 Prompt 或重测）
           </h2>
           <span className="text-xs text-slate-500">
             共 {dag.totalEdges} 条先修边（跨领域 {dag.crossDomainEdges.length} 条）
@@ -529,6 +534,10 @@ export const DiagnosticReportView: React.FC<DiagnosticReportViewProps> = ({
           bundle={bundle}
           dag={dag}
           nodeStates={profile.nodeStates}
+          answeredIds={new Set([
+            ...profile.history.map(h => h.questionId),
+            ...(profile.cookieStats?.answeredQuestionIds ?? []),
+          ])}
           onDrillNode={onDrillNode}
           onRetestNode={onRetestNode}
         />
@@ -539,7 +548,7 @@ export const DiagnosticReportView: React.FC<DiagnosticReportViewProps> = ({
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-900 mb-3">
             <AlertTriangle className="h-4 w-4 text-rose-500" />
-            已触发认知误区清单 ({allMisconceptions.length})
+            历史错选 ({allMisconceptions.length})
           </div>
           {allMisconceptions.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400">
