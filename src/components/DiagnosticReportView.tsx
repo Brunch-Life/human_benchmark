@@ -21,6 +21,7 @@ import {
 } from '../engine/catEngine';
 import {
   buildAIOptimizationPrompt,
+  buildFullProfileArchive,
   buildOptimizationBundle,
   buildProfileExportPayload,
   triggerJsonDownload,
@@ -170,10 +171,17 @@ export const DiagnosticReportView: React.FC<DiagnosticReportViewProps> = ({
   };
 
   const handleExportProfile = () => {
-    const payload = buildProfileExportPayload(profile, bundle);
+    const payload = buildFullProfileArchive(profile, bundle);
     const safeName = (profile.displayName || 'profile').replace(/[^\w\u4e00-\u9fa5-]/g, '_');
-    triggerJsonDownload(payload, `human_benchmark_profile_${safeName}.json`);
-    showToast(true, '已导出个人能力档案 JSON，可用于跨设备备份或发给同学叠加对比');
+    triggerJsonDownload(payload, `human_benchmark_full_archive_${safeName}.json`);
+    showToast(true, '已导出完整博士档案 JSON（含全部历史流水、吐槽与快照，不含密钥）');
+  };
+
+  const handleExportPeerCard = () => {
+    const payload = buildProfileExportPayload(profile, bundle);
+    const safeName = (profile.displayName || 'peer').replace(/[^\w\u4e00-\u9fa5-]/g, '_');
+    triggerJsonDownload(payload, `human_benchmark_peer_card_${safeName}.json`);
+    showToast(true, '已导出脱敏同学对比卡（不含个人答题流水与备注）');
   };
 
   const handleFileRead = (
@@ -275,7 +283,15 @@ export const DiagnosticReportView: React.FC<DiagnosticReportViewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
               >
                 <FileJson className="h-3.5 w-3.5" />
-                导出个人档案备份
+                导出完整博士档案
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPeerCard}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+              >
+                <Users className="h-3.5 w-3.5" />
+                导出脱敏对比卡
               </button>
               <button
                 type="button"

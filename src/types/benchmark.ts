@@ -237,6 +237,41 @@ export interface UserProfile {
   cookieStats?: CookieStats;
 }
 
+export type AccountMode = 'guest' | 'user';
+
+export type SyncProvider = 'local' | 'github_gist';
+
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+
+export interface AccountSession {
+  mode: AccountMode;
+  userId: string; // 'guest' when mode === 'guest'
+  displayName: string;
+  syncProvider: SyncProvider;
+  gistId?: string;
+  githubToken?: string; // Stored only locally in browser; NEVER exported
+  lastSyncedAt?: string;
+}
+
+export interface KnownAccountSummary {
+  userId: string;
+  displayName: string;
+  syncProvider: SyncProvider;
+  gistId?: string;
+  lastActiveAt: string;
+}
+
+export interface FullProfileArchive extends PeerProfileSnapshot {
+  archiveType: 'human_benchmark_full_archive';
+  userId?: string;
+  createdAt: string;
+  updatedAt: string;
+  history: AnswerRecord[];
+  critiques: Record<string, QuestionCritique>;
+  milestones: MilestoneSnapshot[];
+  cookieStats?: CookieStats;
+}
+
 export interface PeerProfileSnapshot {
   schemaVersion: '2.0.0' | '1.0.0';
   profileId: string;

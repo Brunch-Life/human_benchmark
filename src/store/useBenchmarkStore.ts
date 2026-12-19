@@ -1,11 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadQuestionBank } from '../data/loadBank';
+import {
+  connectOrCreateCloudGist,
+  createNewSyncFileHandle,
+  openExistingSyncFileHandle,
+  pullArchiveFromCloudGist,
+  pushArchiveToCloudGist,
+  sanitizeUserId,
+  writeJsonToFileHandle,
+  type LocalFileHandle,
+} from '../engine/accountSync';
 import {
   applyAnswerToNodeStates,
   buildMilestoneSnapshot,
   classifyNodeQuadrant,
   createInitialNodeStates,
   isAnswerCalibrated,
+  rebuildNodeStatesFromHistory,
   selectFixedSeedExam,
   selectNextAdaptiveQuestion,
 } from '../engine/catEngine';
@@ -15,9 +26,14 @@ import {
   writeProfileCookies,
 } from '../engine/cookieStorage';
 import { buildDagIndex } from '../engine/dag';
-import { pickPeerColor } from '../engine/exportBundle';
+import {
+  buildFullProfileArchive,
+  migrateArchiveToProfile,
+  pickPeerColor,
+} from '../engine/exportBundle';
 import { scoreResponse } from '../engine/scoring';
 import type {
+  AccountSession,
   ActiveSession,
   AnswerRecord,
   ConfidenceLevel,
@@ -26,20 +42,42 @@ import type {
   DomainId,
   ExamMode,
   FeedbackTiming,
+  KnownAccountSummary,
   LLMConfig,
   LLMProbeRecord,
   NodeQuadrant,
   PeerProfileSnapshot,
   QuestionBankBundle,
+  SyncStatus,
   UserProfile,
 } from '../types/benchmark';
 
-const STORAGE_KEYS = {
+const GUEST_STORAGE_KEYS = {
   profile: 'hb_profile_v2',
   session: 'hb_active_session_v2',
+};
+
+const SHARED_STORAGE_KEYS = {
   peers: 'hb_peer_profiles_v2',
   llm: 'hb_llm_config_v1',
+  accountSession: 'hb_account_session_v1',
+  knownAccounts: 'hb_known_accounts_v1',
 };
+
+const DEFAULT_GUEST_ACCOUNT: AccountSession = {
+  mode: 'guest',
+  userId: 'guest',
+  displayName: '访客',
+  syncProvider: 'local',
+};
+
+function userProfileKey(userId: string): string {
+  return `hb_user_profile_v2::${sanitizeUserId(userId)}`;
+}
+
+function userSessionKey(userId: string): string {
+  return `hb_user_session_v2::${sanitizeUserId(userId)}`;
+}
 
 function generateId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -79,6 +117,104 @@ function safeWriteJson(key: string, val: unknown): void {
   }
 }
 
+function loadGuestProfile(bundle: QuestionBankBundle): UserProfile {
+  const cookieProfile = readProfileCookies(bundle);
+  const localProfile = safeReadJson<UserProfile | null>(GUEST_STORAGE_KEYS.profile, null);
+  const initial = createInitialNodeStates(bundle.ontology.nodes);
+
+  if (cookieProfile) {
+    const sameUser = localProfile && localProfile.profileId === cookieProfile.profileId;
+    const mergedStates = { ...initial, ...cookieProfile.nodeStates };
+    if (sameUser && localProfile.nodeStates) {
+      for (const [id, st] of Object.entries(mergedStates)) {
+        const localSt = localProfile.nodeStates[id];
+        if (localSt && Array.isArray(localSt.misconceptions) && localSt.misconceptions.length > 0) {
+          st.misconceptions = localSt.misconceptions;
+        }
+      }
+    }
+    const fresh = createFreshProfile(bundle, cookieProfile.displayName || '访客');
+    return {
+      ...fresh,
+      profileId: cookieProfile.profileId || fresh.profileId,
+      displayName: cookieProfile.displayName || '访客',
+      affiliation: sameUser ? localProfile.affiliation : undefined,
+      createdAt: sameUser ? localProfile.createdAt : fresh.createdAt,
+      updatedAt: sameUser ? localProfile.updatedAt : fresh.updatedAt,
+      nodeStates: mergedStates,
+      history: sameUser && Array.isArray(localProfile.history) ? localProfile.history : [],
+      critiques: sameUser ? localProfile.critiques ?? {} : {},
+      milestones: sameUser && Array.isArray(localProfile.milestones) ? localProfile.milestones : [],
+      cookieStats: cookieProfile.cookieStats,
+    };
+  }
+
+  if (!localProfile || !localProfile.nodeStates) {
+    return createFreshProfile(bundle, '访客');
+  }
+  return migrateArchiveToProfile(localProfile, bundle) ?? createFreshProfile(bundle, '访客');
+}
+
+function loadUserProfile(bundle: QuestionBankBundle, userId: string, displayName: string): UserProfile {
+  const raw = safeReadJson<unknown>(userProfileKey(userId), null);
+  if (raw) {
+    const migrated = migrateArchiveToProfile(raw, bundle);
+    if (migrated) return migrated;
+  }
+  return createFreshProfile(bundle, displayName || userId);
+}
+
+function mergeGuestIntoTarget(
+  target: UserProfile,
+  guest: UserProfile,
+  bundle: QuestionBankBundle
+): UserProfile {
+  if (guest.history.length === 0 && (guest.cookieStats?.totalAnswered ?? 0) === 0) {
+    return target;
+  }
+  const seenAns = new Set(target.history.map((h) => h.id));
+  const mergedHistory = [...target.history];
+  for (const h of guest.history) {
+    if (!seenAns.has(h.id)) {
+      mergedHistory.push(h);
+      seenAns.add(h.id);
+    }
+  }
+  mergedHistory.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
+  const mergedCritiques = { ...guest.critiques, ...target.critiques };
+  const seenMs = new Set((target.milestones ?? []).map((m) => m.id));
+  const mergedMilestones = [...(target.milestones ?? [])];
+  for (const m of guest.milestones ?? []) {
+    if (!seenMs.has(m.id)) mergedMilestones.push(m);
+  }
+
+  const rebuiltStates =
+    mergedHistory.length > 0
+      ? rebuildNodeStatesFromHistory(bundle, mergedHistory)
+      : target.nodeStates;
+
+  const answeredSet = new Set<string>([
+    ...mergedHistory.map((h) => h.questionId),
+    ...(target.cookieStats?.answeredQuestionIds ?? []),
+    ...(guest.cookieStats?.answeredQuestionIds ?? []),
+  ]);
+
+  return {
+    ...target,
+    updatedAt: new Date().toISOString(),
+    nodeStates: rebuiltStates,
+    history: mergedHistory,
+    critiques: mergedCritiques,
+    milestones: mergedMilestones,
+    cookieStats: {
+      totalAnswered: Math.max(mergedHistory.length, answeredSet.size),
+      alignedCount: mergedHistory.filter(isAnswerCalibrated).length,
+      answeredQuestionIds: [...answeredSet],
+    },
+  };
+}
+
 export interface StartSessionOptions {
   mode: ExamMode;
   domainFocus?: DomainFocus;
@@ -95,63 +231,47 @@ export function useBenchmarkStore() {
   const bundle = useMemo(() => loadQuestionBank(), []);
   const dag = useMemo(() => buildDagIndex(bundle.ontology.nodes), [bundle]);
 
+  const [accountSession, setAccountSession] = useState<AccountSession>(() => {
+    const saved = safeReadJson<AccountSession | null>(
+      SHARED_STORAGE_KEYS.accountSession,
+      null
+    );
+    return saved && saved.userId ? saved : DEFAULT_GUEST_ACCOUNT;
+  });
+
+  const [knownAccounts, setKnownAccounts] = useState<KnownAccountSummary[]>(() => {
+    return safeReadJson<KnownAccountSummary[]>(SHARED_STORAGE_KEYS.knownAccounts, []);
+  });
+
   const [profile, setProfile] = useState<UserProfile>(() => {
-    const cookieProfile = readProfileCookies(bundle);
-    const localProfile = safeReadJson<UserProfile | null>(STORAGE_KEYS.profile, null);
-    const initial = createInitialNodeStates(bundle.ontology.nodes);
-
-    if (cookieProfile) {
-      const sameUser = localProfile && localProfile.profileId === cookieProfile.profileId;
-      const mergedStates = { ...initial, ...cookieProfile.nodeStates };
-      if (sameUser && localProfile.nodeStates) {
-        // Restore verbose misconception text from matching local profile without overriding Cookie scores
-        for (const [id, st] of Object.entries(mergedStates)) {
-          const localSt = localProfile.nodeStates[id];
-          if (localSt && Array.isArray(localSt.misconceptions) && localSt.misconceptions.length > 0) {
-            st.misconceptions = localSt.misconceptions;
-          }
-        }
-      }
-      const fresh = createFreshProfile(bundle, cookieProfile.displayName || '我');
-      return {
-        ...fresh,
-        profileId: cookieProfile.profileId || fresh.profileId,
-        displayName: cookieProfile.displayName || '我',
-        affiliation: sameUser ? localProfile.affiliation : undefined,
-        createdAt: sameUser ? localProfile.createdAt : fresh.createdAt,
-        updatedAt: sameUser ? localProfile.updatedAt : fresh.updatedAt,
-        nodeStates: mergedStates,
-        history: sameUser && Array.isArray(localProfile.history) ? localProfile.history : [],
-        critiques: sameUser ? localProfile.critiques ?? {} : {},
-        milestones: sameUser && Array.isArray(localProfile.milestones) ? localProfile.milestones : [],
-        cookieStats: cookieProfile.cookieStats,
-      };
+    const savedAcct = safeReadJson<AccountSession | null>(
+      SHARED_STORAGE_KEYS.accountSession,
+      null
+    );
+    if (savedAcct && savedAcct.mode === 'user' && savedAcct.userId) {
+      return loadUserProfile(bundle, savedAcct.userId, savedAcct.displayName);
     }
-
-    if (!localProfile || !localProfile.nodeStates) {
-      return createFreshProfile(bundle);
-    }
-    return {
-      ...localProfile,
-      schemaVersion: '2.0.0',
-      ontologyVersion: bundle.ontology.version,
-      nodeStates: { ...initial, ...localProfile.nodeStates },
-      history: Array.isArray(localProfile.history) ? localProfile.history : [],
-      critiques: localProfile.critiques ?? {},
-      milestones: Array.isArray(localProfile.milestones) ? localProfile.milestones : [],
-    };
+    return loadGuestProfile(bundle);
   });
 
   const [activeSession, setActiveSession] = useState<ActiveSession | null>(() => {
-    return safeReadJson<ActiveSession | null>(STORAGE_KEYS.session, null);
+    const savedAcct = safeReadJson<AccountSession | null>(
+      SHARED_STORAGE_KEYS.accountSession,
+      null
+    );
+    const key =
+      savedAcct && savedAcct.mode === 'user' && savedAcct.userId
+        ? userSessionKey(savedAcct.userId)
+        : GUEST_STORAGE_KEYS.session;
+    return safeReadJson<ActiveSession | null>(key, null);
   });
 
   const [peers, setPeers] = useState<PeerProfileSnapshot[]>(() => {
-    return safeReadJson<PeerProfileSnapshot[]>(STORAGE_KEYS.peers, []);
+    return safeReadJson<PeerProfileSnapshot[]>(SHARED_STORAGE_KEYS.peers, []);
   });
 
   const [llmConfig, setLlmConfig] = useState<LLMConfig>(() => {
-    return safeReadJson<LLMConfig>(STORAGE_KEYS.llm, {
+    return safeReadJson<LLMConfig>(SHARED_STORAGE_KEYS.llm, {
       enabled: false,
       baseUrl: 'https://api.openai.com/v1',
       apiKey: '',
@@ -159,45 +279,436 @@ export function useBenchmarkStore() {
     });
   });
 
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(
+    accountSession.lastSyncedAt ?? null
+  );
+  const [syncFileName, setSyncFileName] = useState<string | null>(null);
+  const fileHandleRef = useRef<LocalFileHandle | null>(null);
+  const lastPushedUpdatedAtRef = useRef<string | null>(null);
+  const skipNextAutoSyncRef = useRef<boolean>(true);
+
+  const upsertKnownAccount = useCallback((acct: AccountSession) => {
+    if (acct.mode !== 'user') return;
+    setKnownAccounts((prev) => {
+      const rest = prev.filter((a) => a.userId !== acct.userId);
+      return [
+        {
+          userId: acct.userId,
+          displayName: acct.displayName,
+          syncProvider: acct.syncProvider,
+          gistId: acct.gistId,
+          lastActiveAt: new Date().toISOString(),
+        },
+        ...rest,
+      ];
+    });
+  }, []);
+
+  // Persist account metadata & known accounts
   useEffect(() => {
-    // Primary persistence for scores & mastery progress: user's own browser Cookie (zero server storage)
-    writeProfileCookies(profile, bundle);
-    // Optional local cache for verbose history/critiques/milestones only
-    safeWriteJson(STORAGE_KEYS.profile, profile);
-  }, [profile, bundle]);
+    safeWriteJson(SHARED_STORAGE_KEYS.accountSession, accountSession);
+  }, [accountSession]);
 
   useEffect(() => {
-    if (activeSession) {
-      safeWriteJson(STORAGE_KEYS.session, activeSession);
+    safeWriteJson(SHARED_STORAGE_KEYS.knownAccounts, knownAccounts);
+  }, [knownAccounts]);
+
+  // Persist profile into isolated Guest OR User namespace
+  useEffect(() => {
+    if (accountSession.mode === 'guest') {
+      writeProfileCookies(profile, bundle);
+      safeWriteJson(GUEST_STORAGE_KEYS.profile, profile);
     } else {
-      localStorage.removeItem(STORAGE_KEYS.session);
+      safeWriteJson(userProfileKey(accountSession.userId), profile);
     }
-  }, [activeSession]);
+  }, [profile, bundle, accountSession.mode, accountSession.userId]);
+
+  // Persist active exam session into isolated Guest OR User namespace
+  useEffect(() => {
+    const key =
+      accountSession.mode === 'guest'
+        ? GUEST_STORAGE_KEYS.session
+        : userSessionKey(accountSession.userId);
+    if (activeSession) {
+      safeWriteJson(key, activeSession);
+    } else {
+      localStorage.removeItem(key);
+    }
+  }, [activeSession, accountSession.mode, accountSession.userId]);
 
   useEffect(() => {
-    safeWriteJson(STORAGE_KEYS.peers, peers);
+    safeWriteJson(SHARED_STORAGE_KEYS.peers, peers);
   }, [peers]);
 
   useEffect(() => {
-    safeWriteJson(STORAGE_KEYS.llm, llmConfig);
+    safeWriteJson(SHARED_STORAGE_KEYS.llm, llmConfig);
   }, [llmConfig]);
 
+  // Debounced auto-sync to GitHub Secret Gist (for cloud users) & bound local disk file
+  useEffect(() => {
+    if (skipNextAutoSyncRef.current) {
+      skipNextAutoSyncRef.current = false;
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      const archive = buildFullProfileArchive(
+        profile,
+        bundle,
+        accountSession.mode === 'user' ? accountSession.userId : undefined
+      );
+
+      // 1. Optional local disk file auto-write
+      if (fileHandleRef.current) {
+        try {
+          await writeJsonToFileHandle(fileHandleRef.current, archive);
+          setLastSyncedAt(new Date().toISOString());
+        } catch (err) {
+          setSyncError(`本地文件写入失败: ${(err as Error).message}`);
+        }
+      }
+
+      // 2. GitHub Secret Gist hot-sync
+      if (
+        accountSession.mode === 'user' &&
+        accountSession.syncProvider === 'github_gist' &&
+        accountSession.githubToken &&
+        accountSession.gistId &&
+        lastPushedUpdatedAtRef.current !== profile.updatedAt
+      ) {
+        setSyncStatus('syncing');
+        setSyncError(null);
+        try {
+          const res = await pushArchiveToCloudGist(
+            accountSession.githubToken,
+            accountSession.gistId,
+            accountSession.userId,
+            archive
+          );
+          lastPushedUpdatedAtRef.current = profile.updatedAt;
+          setSyncStatus('synced');
+          setLastSyncedAt(res.updatedAt);
+          setAccountSession((prev) => ({ ...prev, lastSyncedAt: res.updatedAt }));
+        } catch (err) {
+          setSyncStatus('error');
+          setSyncError((err as Error).message);
+        }
+      }
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    profile,
+    bundle,
+    accountSession.mode,
+    accountSession.userId,
+    accountSession.syncProvider,
+    accountSession.githubToken,
+    accountSession.gistId,
+  ]);
+
   const updateProfileMeta = useCallback((displayName: string, affiliation?: string) => {
+    const cleanName = displayName.trim() || '我';
     setProfile((prev) => ({
       ...prev,
-      displayName: displayName.trim() || '我',
+      displayName: cleanName,
       affiliation: affiliation?.trim() || undefined,
       updatedAt: new Date().toISOString(),
     }));
+    setAccountSession((prev) =>
+      prev.mode === 'user' ? { ...prev, displayName: cleanName } : prev
+    );
   }, []);
 
   const resetProfile = useCallback(() => {
-    clearProfileCookies();
-    localStorage.removeItem(STORAGE_KEYS.profile);
-    localStorage.removeItem(STORAGE_KEYS.session);
-    setActiveSession(null);
-    setProfile(createFreshProfile(bundle, profile.displayName));
-  }, [bundle, profile.displayName]);
+    if (accountSession.mode === 'guest') {
+      clearProfileCookies();
+      localStorage.removeItem(GUEST_STORAGE_KEYS.profile);
+      localStorage.removeItem(GUEST_STORAGE_KEYS.session);
+      setActiveSession(null);
+      setProfile(createFreshProfile(bundle, '访客'));
+    } else {
+      localStorage.removeItem(userProfileKey(accountSession.userId));
+      localStorage.removeItem(userSessionKey(accountSession.userId));
+      setActiveSession(null);
+      setProfile(createFreshProfile(bundle, accountSession.displayName));
+    }
+  }, [bundle, accountSession]);
+
+  // ==================== Account Management ====================
+
+  const loginCloudAccount = useCallback(
+    async (params: {
+      userId: string;
+      displayName: string;
+      token: string;
+      gistId?: string;
+      mergeGuestProgress: boolean;
+    }): Promise<{ ok: boolean; message: string }> => {
+      const uid = sanitizeUserId(params.userId);
+      const display = params.displayName.trim() || params.userId.trim() || uid;
+      const token = params.token.trim();
+      if (!token) return { ok: false, message: '请输入 GitHub Gist Token。' };
+
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        const guestSnap =
+          accountSession.mode === 'guest' ? profile : loadGuestProfile(bundle);
+        const existingLocal = loadUserProfile(bundle, uid, display);
+        const candidateBase = params.mergeGuestProgress
+          ? mergeGuestIntoTarget(existingLocal, guestSnap, bundle)
+          : existingLocal;
+        const candidateArchive = buildFullProfileArchive(candidateBase, bundle, uid);
+
+        const conn = await connectOrCreateCloudGist(
+          token,
+          uid,
+          candidateArchive,
+          params.gistId
+        );
+
+        let finalProfile = candidateBase;
+        if (!conn.createdNew && conn.remoteArchive) {
+          const remoteMigrated = migrateArchiveToProfile(conn.remoteArchive, bundle);
+          if (remoteMigrated) {
+            finalProfile = params.mergeGuestProgress
+              ? mergeGuestIntoTarget(remoteMigrated, guestSnap, bundle)
+              : remoteMigrated;
+          }
+        }
+
+        const now = new Date().toISOString();
+        const nextAcct: AccountSession = {
+          mode: 'user',
+          userId: uid,
+          displayName: finalProfile.displayName || display,
+          syncProvider: 'github_gist',
+          gistId: conn.gistId,
+          githubToken: token,
+          lastSyncedAt: now,
+        };
+
+        // Ensure cloud has latest merged state if we merged guest progress
+        if (params.mergeGuestProgress && !conn.createdNew) {
+          await pushArchiveToCloudGist(
+            token,
+            conn.gistId,
+            uid,
+            buildFullProfileArchive(finalProfile, bundle, uid)
+          );
+        }
+
+        skipNextAutoSyncRef.current = true;
+        lastPushedUpdatedAtRef.current = finalProfile.updatedAt;
+        safeWriteJson(userProfileKey(uid), finalProfile);
+        setAccountSession(nextAcct);
+        upsertKnownAccount(nextAcct);
+        setProfile(finalProfile);
+        setActiveSession(safeReadJson<ActiveSession | null>(userSessionKey(uid), null));
+        setSyncStatus('synced');
+        setLastSyncedAt(now);
+
+        return {
+          ok: true,
+          message: conn.createdNew
+            ? `已创建私密云端档案（Gist: ${conn.gistId.slice(0, 8)}…），此后每次作答自动永久同步。`
+            : `已连接云端档案并恢复进度（${finalProfile.history.length} 条流水，Gist: ${conn.gistId.slice(0, 8)}…）。`,
+        };
+      } catch (err) {
+        setSyncStatus('error');
+        const msg = (err as Error).message;
+        setSyncError(msg);
+        return { ok: false, message: msg };
+      }
+    },
+    [accountSession.mode, profile, bundle, upsertKnownAccount]
+  );
+
+  const loginLocalAccount = useCallback(
+    (params: { userId: string; displayName: string; mergeGuestProgress: boolean }) => {
+      const uid = sanitizeUserId(params.userId);
+      const display = params.displayName.trim() || params.userId.trim() || uid;
+      const guestSnap =
+        accountSession.mode === 'guest' ? profile : loadGuestProfile(bundle);
+      let nextProf = loadUserProfile(bundle, uid, display);
+      nextProf = { ...nextProf, displayName: nextProf.displayName || display };
+      if (params.mergeGuestProgress) {
+        nextProf = mergeGuestIntoTarget(nextProf, guestSnap, bundle);
+      }
+      const nextAcct: AccountSession = {
+        mode: 'user',
+        userId: uid,
+        displayName: nextProf.displayName,
+        syncProvider: 'local',
+      };
+      skipNextAutoSyncRef.current = true;
+      safeWriteJson(userProfileKey(uid), nextProf);
+      setAccountSession(nextAcct);
+      upsertKnownAccount(nextAcct);
+      setProfile(nextProf);
+      setActiveSession(safeReadJson<ActiveSession | null>(userSessionKey(uid), null));
+      setSyncStatus('idle');
+      setSyncError(null);
+      return { ok: true, message: `已切换至本地专属账号「${nextProf.displayName}」。` };
+    },
+    [accountSession.mode, profile, bundle, upsertKnownAccount]
+  );
+
+  const switchToGuest = useCallback(() => {
+    skipNextAutoSyncRef.current = true;
+    fileHandleRef.current = null;
+    setSyncFileName(null);
+    setAccountSession(DEFAULT_GUEST_ACCOUNT);
+    setProfile(loadGuestProfile(bundle));
+    setActiveSession(safeReadJson<ActiveSession | null>(GUEST_STORAGE_KEYS.session, null));
+    setSyncStatus('idle');
+    setSyncError(null);
+  }, [bundle]);
+
+  const syncCloudNow = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    if (
+      accountSession.mode !== 'user' ||
+      accountSession.syncProvider !== 'github_gist' ||
+      !accountSession.githubToken ||
+      !accountSession.gistId
+    ) {
+      return { ok: false, message: '当前不是已绑定的云端账号。' };
+    }
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const archive = buildFullProfileArchive(profile, bundle, accountSession.userId);
+      const res = await pushArchiveToCloudGist(
+        accountSession.githubToken,
+        accountSession.gistId,
+        accountSession.userId,
+        archive
+      );
+      lastPushedUpdatedAtRef.current = profile.updatedAt;
+      setSyncStatus('synced');
+      setLastSyncedAt(res.updatedAt);
+      setAccountSession((prev) => ({ ...prev, lastSyncedAt: res.updatedAt }));
+      return { ok: true, message: '已立即推送最新档案至私密 GitHub Gist。' };
+    } catch (err) {
+      const msg = (err as Error).message;
+      setSyncStatus('error');
+      setSyncError(msg);
+      return { ok: false, message: msg };
+    }
+  }, [accountSession, profile, bundle]);
+
+  const pullCloudNow = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    if (
+      accountSession.mode !== 'user' ||
+      accountSession.syncProvider !== 'github_gist' ||
+      !accountSession.githubToken ||
+      !accountSession.gistId
+    ) {
+      return { ok: false, message: '当前不是已绑定的云端账号。' };
+    }
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const remote = await pullArchiveFromCloudGist(
+        accountSession.githubToken,
+        accountSession.gistId,
+        accountSession.userId
+      );
+      if (!remote) {
+        setSyncStatus('error');
+        return { ok: false, message: '云端 Gist 中尚未找到档案内容。' };
+      }
+      const migrated = migrateArchiveToProfile(remote, bundle);
+      if (!migrated) {
+        setSyncStatus('error');
+        return { ok: false, message: '云端档案格式无法解析。' };
+      }
+      skipNextAutoSyncRef.current = true;
+      lastPushedUpdatedAtRef.current = migrated.updatedAt;
+      setProfile(migrated);
+      setSyncStatus('synced');
+      setLastSyncedAt(new Date().toISOString());
+      return { ok: true, message: `已从云端恢复 ${migrated.history.length} 条答题记录。` };
+    } catch (err) {
+      const msg = (err as Error).message;
+      setSyncStatus('error');
+      setSyncError(msg);
+      return { ok: false, message: msg };
+    }
+  }, [accountSession, bundle]);
+
+  const bindNewLocalSyncFile = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const suggested =
+      accountSession.mode === 'user'
+        ? `human_benchmark_${accountSession.userId}.json`
+        : 'my_phd_profile.json';
+    const handle = await createNewSyncFileHandle(suggested);
+    if (!handle) return { ok: false, message: '已取消或浏览器不支持直接写本地文件。' };
+    try {
+      const archive = buildFullProfileArchive(
+        profile,
+        bundle,
+        accountSession.mode === 'user' ? accountSession.userId : undefined
+      );
+      await writeJsonToFileHandle(handle, archive);
+      fileHandleRef.current = handle;
+      setSyncFileName(handle.name);
+      setLastSyncedAt(new Date().toISOString());
+      return { ok: true, message: `已绑定本地文件「${handle.name}」，每次作答将自动写入。` };
+    } catch (err) {
+      return { ok: false, message: `绑定失败: ${(err as Error).message}` };
+    }
+  }, [accountSession, profile, bundle]);
+
+  const openAndBindLocalSyncFile = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const res = await openExistingSyncFileHandle();
+    if (!res) return { ok: false, message: '已取消或浏览器不支持直接读写本地文件。' };
+    try {
+      const parsed = JSON.parse(res.text);
+      const migrated = migrateArchiveToProfile(parsed, bundle);
+      if (!migrated) return { ok: false, message: '所选 JSON 不是有效的档案文件。' };
+      fileHandleRef.current = res.handle;
+      setSyncFileName(res.handle.name);
+      skipNextAutoSyncRef.current = true;
+      setProfile(migrated);
+      setLastSyncedAt(new Date().toISOString());
+      return {
+        ok: true,
+        message: `已从「${res.handle.name}」恢复档案并开启实时自动落盘（${migrated.history.length} 条流水）。`,
+      };
+    } catch (err) {
+      return { ok: false, message: `读取失败: ${(err as Error).message}` };
+    }
+  }, [bundle]);
+
+  const unbindLocalSyncFile = useCallback(() => {
+    fileHandleRef.current = null;
+    setSyncFileName(null);
+  }, []);
+
+  const recalculateFromHistory = useCallback(() => {
+    if (profile.history.length === 0) return { ok: false, message: '当前没有完整答题流水可重算。' };
+    const rebuilt = rebuildNodeStatesFromHistory(bundle, profile.history);
+    setProfile((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      nodeStates: rebuilt,
+      cookieStats: {
+        totalAnswered: prev.history.length,
+        alignedCount: prev.history.filter(isAnswerCalibrated).length,
+        answeredQuestionIds: [...new Set(prev.history.map((h) => h.questionId))],
+      },
+    }));
+    return {
+      ok: true,
+      message: `已基于 ${profile.history.length} 条历史作答重新计算最新图谱！`,
+    };
+  }, [bundle, profile.history]);
+
+  // ==================== Milestones & Exam Engine ====================
 
   const saveMilestone = useCallback(
     (label: string) => {
@@ -266,7 +777,6 @@ export function useBenchmarkStore() {
         return session;
       }
 
-      // Compute scoped unanswered count for 'all_unanswered'
       const scopedUnanswered = bundle.questions.filter((q) => {
         if (prevSet.has(q.id)) return false;
         if (opts.focusNodeIds && opts.focusNodeIds.length > 0) {
@@ -340,7 +850,7 @@ export function useBenchmarkStore() {
       setActiveSession(session);
       return session;
     },
-    [bundle, dag, profile.history, profile.nodeStates]
+    [bundle, dag, profile.history, profile.cookieStats, profile.nodeStates]
   );
 
   const retestNode = useCallback(
@@ -518,7 +1028,7 @@ export function useBenchmarkStore() {
       });
       return { record, autoAdvanced: false, completed: false };
     },
-    [activeSession, bundle, dag, profile.history, profile.nodeStates]
+    [activeSession, bundle, dag, profile.history, profile.cookieStats, profile.nodeStates]
   );
 
   const advanceNextQuestion = useCallback((): { completed: boolean } => {
@@ -600,7 +1110,7 @@ export function useBenchmarkStore() {
       questionStartedAt: Date.now(),
     });
     return { completed: false };
-  }, [activeSession, bundle, dag, profile.history, profile.nodeStates]);
+  }, [activeSession, bundle, dag, profile.history, profile.cookieStats, profile.nodeStates]);
 
   const finishSession = useCallback(() => {
     setActiveSession(null);
@@ -667,25 +1177,16 @@ export function useBenchmarkStore() {
     (rawJson: string): { ok: boolean; message: string } => {
       try {
         const parsed = JSON.parse(rawJson);
-        if (!parsed || !parsed.nodeStates) {
+        const migrated = migrateArchiveToProfile(parsed, bundle);
+        if (!migrated) {
           return { ok: false, message: '无效的个人档案 JSON。' };
         }
-        const initial = createInitialNodeStates(bundle.ontology.nodes);
-        setProfile({
-          schemaVersion: '2.0.0',
-          profileId: parsed.profileId || generateId('prof'),
-          displayName: parsed.displayName || '导入档案',
-          affiliation: parsed.affiliation,
-          ontologyVersion: bundle.ontology.version,
-          createdAt: parsed.createdAt || new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          nodeStates: { ...initial, ...parsed.nodeStates },
-          history: Array.isArray(parsed.history) ? parsed.history : [],
-          critiques: parsed.critiques ?? {},
-          milestones: Array.isArray(parsed.milestones) ? parsed.milestones : [],
-        });
+        setProfile(migrated);
         setActiveSession(null);
-        return { ok: true, message: `已恢复档案「${parsed.displayName || '导入档案'}」。` };
+        return {
+          ok: true,
+          message: `已无损恢复档案「${migrated.displayName}」（${migrated.history.length} 条流水 / ${(migrated.milestones ?? []).length} 个快照）。`,
+        };
       } catch (err) {
         return { ok: false, message: `解析失败：${(err as Error).message}` };
       }
@@ -700,9 +1201,24 @@ export function useBenchmarkStore() {
     activeSession,
     peers,
     llmConfig,
+    accountSession,
+    knownAccounts,
+    syncStatus,
+    syncError,
+    lastSyncedAt,
+    syncFileName,
     setLlmConfig,
     updateProfileMeta,
     resetProfile,
+    loginCloudAccount,
+    loginLocalAccount,
+    switchToGuest,
+    syncCloudNow,
+    pullCloudNow,
+    bindNewLocalSyncFile,
+    openAndBindLocalSyncFile,
+    unbindLocalSyncFile,
+    recalculateFromHistory,
     saveMilestone,
     deleteMilestone,
     startSession,

@@ -6,9 +6,10 @@
   "description": "Adaptive AI Researcher & Engineer Diagnostic Platform (ML/DL, LLM/VLM, RL, Gen/World Models, Embodied AI, AI Infra, Math & Code)",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/write_version.mjs && tsc -b && vite build",
     "preview": "vite preview",
     "audit": "node scripts/audit_bank.mjs",
+    "pull-archive": "node scripts/pull_my_archive.mjs",
     "test": "vitest run"
   },
   "dependencies": {

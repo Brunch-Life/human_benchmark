@@ -3,9 +3,12 @@ import {
   BarChart3,
   BookOpenCheck,
   Bot,
+  Cloud,
   Compass,
   Database,
   LayoutDashboard,
+  RefreshCw,
+  UserCheck,
 } from 'lucide-react';
 import { useBenchmarkStore } from './store/useBenchmarkStore';
 import { DashboardView } from './components/DashboardView';
@@ -14,6 +17,7 @@ import { DiagnosticReportView } from './components/DiagnosticReportView';
 import { BankInspectorView } from './components/BankInspectorView';
 import { SurveyMethodologyModal } from './components/SurveyMethodologyModal';
 import { LLMSettingsModal } from './components/LLMSettingsModal';
+import { AccountModal } from './components/AccountModal';
 
 type ViewTab = 'dashboard' | 'exam' | 'report' | 'bank';
 
@@ -22,7 +26,9 @@ export default function App() {
   const [tab, setTab] = useState<ViewTab>('dashboard');
   const [surveyOpen, setSurveyOpen] = useState(false);
   const [llmOpen, setLlmOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [urlSeed, setUrlSeed] = useState<string | undefined>(undefined);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -31,6 +37,36 @@ export default function App() {
       setUrlSeed(seed);
     }
   }, []);
+
+  // Silent hot-update check (never interrupts active quiz session)
+  useEffect(() => {
+    let initialBuiltAt: string | null = null;
+    let active = true;
+    const checkVersion = async () => {
+      try {
+        const res = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const stamp = String(data?.builtAt ?? '');
+        if (!stamp || !active) return;
+        if (!initialBuiltAt) {
+          initialBuiltAt = stamp;
+        } else if (stamp !== initialBuiltAt) {
+          setUpdateAvailable(true);
+        }
+      } catch {
+        // Ignore offline/local dev missing version.json
+      }
+    };
+    checkVersion();
+    const timer = window.setInterval(() => {
+      if (tab !== 'exam') checkVersion();
+    }, 180000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [tab]);
 
   const handleStartExam = (opts: Parameters<typeof store.startSession>[0]) => {
     const sess = store.startSession(opts);
@@ -143,10 +179,45 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2">
+            {updateAvailable && tab !== 'exam' && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                title="检测到线上新版本，点击无损热刷新（进度已保留）"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">有热更新</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAccountOpen(true)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                store.accountSession.mode === 'user'
+                  ? store.syncStatus === 'error'
+                    ? 'border-rose-200 bg-rose-50 text-rose-700'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100'
+              }`}
+              title="切换个人永久账号或保持访客隔离模式"
+            >
+              {store.accountSession.mode === 'user' &&
+              store.accountSession.syncProvider === 'github_gist' ? (
+                <Cloud className="h-3.5 w-3.5" />
+              ) : (
+                <UserCheck className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline max-w-[110px] truncate">
+                {store.accountSession.mode === 'user'
+                  ? store.accountSession.displayName
+                  : '访客 / 登录'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => setSurveyOpen(true)}
-              className="hidden md:inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              className="hidden lg:inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
             >
               <BookOpenCheck className="h-3.5 w-3.5 text-indigo-600" />
               调研与原理
@@ -162,7 +233,7 @@ export default function App() {
               title="可选 BYOK AI 追问配置"
             >
               <Bot className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
+              <span className="hidden xl:inline">
                 {store.llmConfig.enabled && store.llmConfig.apiKey
                   ? 'AI 追问已就绪'
                   : 'AI 追问'}
@@ -249,6 +320,28 @@ export default function App() {
         config={store.llmConfig}
         onSave={store.setLlmConfig}
         onClose={() => setLlmOpen(false)}
+      />
+      <AccountModal
+        open={accountOpen}
+        bundle={store.bundle}
+        profile={store.profile}
+        accountSession={store.accountSession}
+        knownAccounts={store.knownAccounts}
+        syncStatus={store.syncStatus}
+        syncError={store.syncError}
+        lastSyncedAt={store.lastSyncedAt}
+        syncFileName={store.syncFileName}
+        onLoginCloud={store.loginCloudAccount}
+        onLoginLocal={store.loginLocalAccount}
+        onSwitchToGuest={store.switchToGuest}
+        onSyncCloudNow={store.syncCloudNow}
+        onPullCloudNow={store.pullCloudNow}
+        onBindNewLocalFile={store.bindNewLocalSyncFile}
+        onOpenLocalFile={store.openAndBindLocalSyncFile}
+        onUnbindLocalFile={store.unbindLocalSyncFile}
+        onRecalculate={store.recalculateFromHistory}
+        onImportFullArchive={store.importOwnProfile}
+        onClose={() => setAccountOpen(false)}
       />
     </div>
   );

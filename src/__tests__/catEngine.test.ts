@@ -14,7 +14,12 @@ import {
   serializeProfileToCookieValue,
 } from '../engine/cookieStorage';
 import { buildDagIndex } from '../engine/dag';
-import { buildOptimizationBundle } from '../engine/exportBundle';
+import {
+  buildFullProfileArchive,
+  buildOptimizationBundle,
+  buildProfileExportPayload,
+  migrateArchiveToProfile,
+} from '../engine/exportBundle';
 import { getDisplayedOptions } from '../engine/optionShuffle';
 import { scoreResponse } from '../engine/scoring';
 import { buildNodeStudyPrompt, buildPhDStudyRoadmapPrompt } from '../engine/studyPrompt';
@@ -205,5 +210,84 @@ describe('v2 Scoring, Option Shuffling, Beginner CAT+DAG & Study Prompts', () =>
       expect(rest.luckyHitFlag).toBe(orig.luckyHitFlag);
       expect(rest.rungResults).toEqual(orig.rungResults);
     }
+  });
+
+  it('exports lossless FullProfileArchive with forward-compatible migration and desensitized peer card', () => {
+    const states = createInitialNodeStates(bundle.ontology.nodes);
+    states['emb_frames_se3'].theta = 1.2;
+    states['emb_frames_se3'].mastery = 1 / (1 + Math.exp(-1.2));
+    states['emb_frames_se3'].directCount = 2;
+    states['emb_frames_se3'].rungResults = { 1: 'pass', 2: 'pass' };
+
+    const profile: UserProfile = {
+      schemaVersion: '2.0.0',
+      profileId: 'prof_phd',
+      displayName: '具身博士',
+      ontologyVersion: bundle.ontology.version,
+      createdAt: '2026-12-19T00:00:00.000Z',
+      updatedAt: '2026-12-19T12:00:00.000Z',
+      nodeStates: states,
+      history: [
+        {
+          id: 'ans_1',
+          sessionId: 's1',
+          questionId: 'emb_q01',
+          domainId: 'embodied_ai',
+          primaryNodeId: 'emb_frames_se3',
+          difficulty: 1,
+          type: 'single_choice',
+          selectedOptionIds: ['C'],
+          isDontKnow: false,
+          confidence: 'sure',
+          rawScore: 1,
+          verdict: 'solid_hit',
+          timeSpentMs: 4200,
+          timestamp: '2026-12-19T12:00:00.000Z',
+        },
+      ],
+      critiques: {
+        emb_q01: {
+          questionId: 'emb_q01',
+          tags: ['great_question'],
+          note: '很直观',
+          updatedAt: '2026-12-19T12:00:00.000Z',
+        },
+      },
+      milestones: [buildMilestoneSnapshot('初测快照', {
+        schemaVersion: '2.0.0',
+        profileId: 'prof_phd',
+        displayName: '具身博士',
+        ontologyVersion: bundle.ontology.version,
+        createdAt: '2026-12-19T00:00:00.000Z',
+        updatedAt: '2026-12-19T12:00:00.000Z',
+        nodeStates: states,
+        history: [],
+        critiques: {},
+      }, bundle)],
+    };
+
+    const full = buildFullProfileArchive(profile, bundle, 'brunch-life');
+    const serializedFull = JSON.stringify(full);
+    expect(serializedFull.includes('githubToken')).toBe(false);
+    expect(serializedFull.includes('apiKey')).toBe(false);
+
+    // Simulate ontology evolution: drop one node from saved archive before migrating
+    const cloned = JSON.parse(serializedFull);
+    delete cloned.nodeStates['emb_teleop_data_flywheel'];
+    const migrated = migrateArchiveToProfile(cloned, bundle);
+    expect(migrated).not.toBeNull();
+    expect(migrated!.history.length).toBe(1);
+    expect(migrated!.critiques['emb_q01'].note).toBe('很直观');
+    expect(migrated!.milestones?.length).toBe(1);
+    expect(migrated!.nodeStates['emb_frames_se3'].rungResults).toEqual({ 1: 'pass', 2: 'pass' });
+    // Dropped/new node cleanly re-initialized
+    expect(migrated!.nodeStates['emb_teleop_data_flywheel'].directCount).toBe(0);
+
+    // Peer share card must omit private history/critiques/milestones
+    const peerCard = buildProfileExportPayload(profile, bundle) as unknown as Record<string, unknown>;
+    expect(peerCard.history).toBeUndefined();
+    expect(peerCard.critiques).toBeUndefined();
+    expect(peerCard.milestones).toBeUndefined();
+    expect(peerCard.domainSummaries).toBeDefined();
   });
 });
