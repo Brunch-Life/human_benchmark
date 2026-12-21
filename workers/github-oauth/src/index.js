@@ -145,7 +145,9 @@ export default {
       try {
         ghRes = await fetch('https://github.com/login/oauth/access_token', {
           method: 'POST',
-          redirect: 'error',
+          // This Worker's compatibility date predates fetch_redirect_error.
+          // Do not follow redirects: the POST body contains the client secret.
+          redirect: 'manual',
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
@@ -161,6 +163,10 @@ export default {
         );
       }
 
+      if (ghRes.status >= 300 && ghRes.status < 400) {
+        return jsonResponse({ error: 'upstream_redirect' }, 502, corsHeaders);
+      }
+
       let ghData;
       try {
         ghData = await ghRes.json();
@@ -174,7 +180,10 @@ export default {
 
       if (!ghRes.ok || ghData?.error || !ghData?.access_token) {
         // Never forward upstream error descriptions, request values or refresh tokens.
-        return jsonResponse({ error: 'oauth_exchange_failed' }, 400, corsHeaders);
+        const known = ['bad_verification_code', 'incorrect_client_credentials',
+          'redirect_uri_mismatch', 'unverified_user_email'];
+        const error = known.includes(ghData?.error) ? ghData.error : 'oauth_exchange_failed';
+        return jsonResponse({ error }, ghRes.status >= 500 ? 502 : 400, corsHeaders);
       }
       if (ghData.scope !== 'gist') {
         return jsonResponse({ error: 'unexpected_scope' }, 403, corsHeaders);

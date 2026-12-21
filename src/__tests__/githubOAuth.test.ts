@@ -109,6 +109,20 @@ describe('GitHub OAuth', () => {
     expect(info?.headers).toMatchObject({ Authorization: 'Bearer test-bearer' });
   });
 
+  it.each([
+    [502, 'upstream_unreachable', '登录服务暂时无法连接 GitHub'],
+    [400, 'incorrect_client_credentials', '应用凭据配置异常'],
+    [400, 'bad_verification_code', '授权码无效或已过期'],
+    [400, 'redirect_uri_mismatch', '回调地址不匹配'],
+    [400, 'unverified_user_email', '验证主邮箱'],
+  ] as const)('distinguishes %i %s without exposing upstream text', async (status, error, message) => {
+    const { callback } = await start();
+    network.mockResolvedValueOnce(Response.json({ error, message: 'do not echo' }, { status }));
+    await expect(completeGitHubOAuthCallback(config, callback)).rejects.toThrow(message);
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(storage.has(key)).toBe(false);
+  });
+
   it('keeps unconfigured sites usable, and resolves a client id from a configured Worker', async () => {
     vi.stubEnv('VITE_GITHUB_CLIENT_ID', '');
     vi.stubEnv('VITE_OAUTH_WORKER_URL', '');

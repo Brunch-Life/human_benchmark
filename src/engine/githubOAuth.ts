@@ -137,8 +137,25 @@ export async function completeGitHubOAuthCallback(
       code: params.code, redirect_uri: pending.redirectUri, code_verifier: pending.codeVerifier,
     }),
   });
-  if (exchange.status === 403) throw new Error('请检查站点授权配置，并允许 GitHub 的 gist 权限。');
-  if (!exchange.ok) throw new Error('GitHub 授权码失效或服务不可用，请重新登录。');
+  if (!exchange.ok) {
+    const failure = await exchange.json().catch(() => null);
+    switch (failure?.error) {
+      case 'bad_verification_code':
+        throw new Error('GitHub 授权码无效或已过期，请重新点击登录。');
+      case 'incorrect_client_credentials':
+        throw new Error('本站 GitHub 应用凭据配置异常，请联系站长。');
+      case 'redirect_uri_mismatch':
+        throw new Error('GitHub 回调地址不匹配，请从本站首页重新登录。');
+      case 'unverified_user_email':
+        throw new Error('请先在 GitHub 验证主邮箱，再重新登录。');
+      case 'unexpected_scope':
+        throw new Error('请检查 GitHub 授权范围，本站只需要 gist 权限。');
+      case 'upstream_unreachable':
+        throw new Error('登录服务暂时无法连接 GitHub，请稍后重试。');
+      default:
+        throw new Error(`GitHub 登录服务异常（HTTP ${exchange.status}），请稍后再试。`);
+    }
+  }
   const data = await exchange.json();
   const accessToken: string = data.access_token;
   if (typeof accessToken !== 'string' || !accessToken || data.scope !== 'gist') {

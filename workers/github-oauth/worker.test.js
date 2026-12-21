@@ -43,3 +43,24 @@ it('forwards the verifier and secret only to GitHub, never returns refresh token
   expect(JSON.parse(init.body)).toEqual({ ...payload, client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET });
   expect((await post(payload)).status).toBe(403);
 });
+
+it('uses manual redirects on workerd and refuses to forward credentials on a 307', async () => {
+  const upstream = vi.fn().mockResolvedValueOnce(new Response(null, {
+    status: 307, headers: { Location: 'https://elsewhere.invalid/' },
+  }));
+  vi.stubGlobal('fetch', upstream);
+  const res = await post(payload);
+  expect(upstream.mock.calls[0][1].redirect).toBe('manual');
+  expect(upstream).toHaveBeenCalledTimes(1);
+  expect(res.status).toBe(502);
+  expect(await res.json()).toEqual({ error: 'upstream_redirect' });
+});
+
+it('returns only allowlisted error codes without echoing credentials or upstream text', async () => {
+  const upstream = vi.fn().mockResolvedValueOnce(Response.json({
+    error: 'bad_verification_code', error_description: 'do not return this',
+  })).mockResolvedValueOnce(Response.json({ error: 'do not return this' }));
+  vi.stubGlobal('fetch', upstream);
+  expect(await (await post(payload)).json()).toEqual({ error: 'bad_verification_code' });
+  expect(await (await post(payload)).json()).toEqual({ error: 'oauth_exchange_failed' });
+});
