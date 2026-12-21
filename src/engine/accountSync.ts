@@ -53,102 +53,58 @@ interface GistFileMeta {
 }
 
 interface GistResponse {
+  public: boolean;
   id: string;
   description: string;
   updated_at: string;
   files: Record<string, GistFileMeta>;
 }
 
-async function readGistArchiveFile(
-  gist: GistResponse,
-  expectedFilename: string,
-  token: string
-): Promise<FullProfileArchive | null> {
-  const fileEntry =
-    gist.files?.[expectedFilename] ??
-    Object.values(gist.files ?? {}).find((f) =>
-      f.filename.startsWith('human_benchmark_phd_archive')
-    );
-  if (!fileEntry) return null;
+async function github<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`https://api.github.com/gists${path}`, {
+    ...init, headers: githubHeaders(token), cache: 'no-store', redirect: 'error',
+    credentials: 'omit', signal: AbortSignal.timeout(20_000),
+  });
+  if (res.status === 401) throw new Error('GitHub 登录已失效，请重新授权后再同步。');
+  if (!res.ok) throw new Error(`GitHub Gist 请求失败（${res.status}），请检查授权或稍后重试。`);
+  return res.json();
+}
 
-  let text = fileEntry.content ?? '';
-  if ((fileEntry.truncated || !text) && fileEntry.raw_url) {
-    const rawRes = await fetch(fileEntry.raw_url, {
-      headers: { Authorization: `Bearer ${token.trim()}` },
-    });
-    if (rawRes.ok) {
-      text = await rawRes.text();
-    }
-  }
-  if (!text.trim()) return null;
-  try {
-    return JSON.parse(text) as FullProfileArchive;
-  } catch {
-    return null;
-  }
+async function getArchiveFile(token: string, gistId: string, filename: string) {
+  const gist = await github<GistResponse>(token, '/' + encodeURIComponent(gistId));
+  if (gist.public !== false) throw new Error('此 Gist 不是 Secret Gist，已停止同步。');
+  const file = gist.files?.[filename];
+  if (!file) throw new Error('未找到匹配的云端档案文件，已停止同步。');
+  return file;
 }
 
 export async function connectOrCreateCloudGist(
   token: string,
   userId: string,
-  fallbackArchive: FullProfileArchive,
-  explicitGistId?: string
+  fallbackArchive: FullProfileArchive
 ): Promise<{ gistId: string; remoteArchive: FullProfileArchive | null; createdNew: boolean }> {
   const filename = getGistArchiveFilename(userId);
-  const headers = githubHeaders(token);
-
-  if (explicitGistId?.trim()) {
-    const res = await fetch(`https://api.github.com/gists/${explicitGistId.trim()}`, {
-      headers,
-    });
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`无法读取指定 Gist (${res.status}): ${errText.slice(0, 140)}`);
-    }
-    const gist = (await res.json()) as GistResponse;
-    const remoteArchive = await readGistArchiveFile(gist, filename, token);
-    return { gistId: gist.id, remoteArchive, createdNew: false };
-  }
-
-  // Auto-discover existing private gist for this userId
-  const listRes = await fetch('https://api.github.com/gists?per_page=100', { headers });
-  if (!listRes.ok) {
-    const errText = await listRes.text();
-    throw new Error(`GitHub Token 校验失败 (${listRes.status}): ${errText.slice(0, 140)}`);
-  }
-  const gists = (await listRes.json()) as GistResponse[];
-  const found = gists.find(
-    (g) => g.files && (filename in g.files)
-  );
-  if (found) {
-    const detailRes = await fetch(`https://api.github.com/gists/${found.id}`, { headers });
-    if (detailRes.ok) {
-      const detail = (await detailRes.json()) as GistResponse;
-      const remoteArchive = await readGistArchiveFile(detail, filename, token);
+  // Only search the authenticated user's unlisted Gists. Never treat a failed
+  // read as an empty archive, or create duplicates if the first page is full.
+  for (let page = 1; ; page++) {
+    const list = await github<GistResponse[]>(token, `?per_page=100&page=${page}`);
+    const found = list.find(g => g.public === false && g.files?.[filename]);
+    if (found) {
+      const remoteArchive = await pullArchiveFromCloudGist(token, found.id, userId);
       return { gistId: found.id, remoteArchive, createdNew: false };
     }
-    return { gistId: found.id, remoteArchive: null, createdNew: false };
+    if (list.length < 100) break;
   }
 
-  // Create a brand new PRIVATE Secret Gist (never public, full Git history!)
-  const createRes = await fetch('https://api.github.com/gists', {
+  const created = await github<GistResponse>(token, '', {
     method: 'POST',
-    headers,
     body: JSON.stringify({
       description: `Human Benchmark PhD Longitudinal Archive (${sanitizeUserId(userId)})`,
       public: false,
-      files: {
-        [filename]: {
-          content: JSON.stringify(fallbackArchive, null, 2),
-        },
-      },
+      files: { [filename]: { content: JSON.stringify(fallbackArchive, null, 2) } },
     }),
   });
-  if (!createRes.ok) {
-    const errText = await createRes.text();
-    throw new Error(`创建私密 Gist 失败 (${createRes.status}): ${errText.slice(0, 140)}`);
-  }
-  const created = (await createRes.json()) as GistResponse;
+  if (!created.id || created.public !== false) throw new Error('未能确认 Secret Gist 的创建结果。');
   return { gistId: created.id, remoteArchive: null, createdNew: true };
 }
 
@@ -159,22 +115,12 @@ export async function pushArchiveToCloudGist(
   archive: FullProfileArchive
 ): Promise<{ updatedAt: string }> {
   const filename = getGistArchiveFilename(userId);
-  const res = await fetch(`https://api.github.com/gists/${gistId}`, {
+  // The owner can change visibility after login, including on legacy PAT sessions.
+  await getArchiveFile(token, gistId, filename);
+  const updated = await github<GistResponse>(token, '/' + encodeURIComponent(gistId), {
     method: 'PATCH',
-    headers: githubHeaders(token),
-    body: JSON.stringify({
-      files: {
-        [filename]: {
-          content: JSON.stringify(archive, null, 2),
-        },
-      },
-    }),
+    body: JSON.stringify({ files: { [filename]: { content: JSON.stringify(archive, null, 2) } } }),
   });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`云端同步失败 (${res.status}): ${errText.slice(0, 140)}`);
-  }
-  const updated = (await res.json()) as GistResponse;
   return { updatedAt: updated.updated_at || new Date().toISOString() };
 }
 
@@ -182,17 +128,29 @@ export async function pullArchiveFromCloudGist(
   token: string,
   gistId: string,
   userId: string
-): Promise<FullProfileArchive | null> {
-  const filename = getGistArchiveFilename(userId);
-  const res = await fetch(`https://api.github.com/gists/${gistId}`, {
-    headers: githubHeaders(token),
-  });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`拉取云端档案失败 (${res.status}): ${errText.slice(0, 140)}`);
+): Promise<FullProfileArchive> {
+  const file = await getArchiveFile(token, gistId, getGistArchiveFilename(userId));
+  let text = file.content;
+  if (file.truncated || !text) {
+    if (!file.raw_url || new URL(file.raw_url).origin !== 'https://gist.githubusercontent.com') {
+      throw new Error('无法取得完整的云端档案。');
+    }
+    // Secret Gist raw links are readable without forwarding the GitHub bearer.
+    const raw = await fetch(file.raw_url, {
+      cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(20_000),
+    });
+    if (!raw.ok) throw new Error('下载完整云端档案失败。');
+    text = await raw.text();
   }
-  const gist = (await res.json()) as GistResponse;
-  return readGistArchiveFile(gist, filename, token);
+  try {
+    const archive = JSON.parse(text);
+    if (!archive?.nodeStates || typeof archive.nodeStates !== 'object' || Array.isArray(archive.nodeStates)) {
+      throw new Error();
+    }
+    return archive;
+  } catch {
+    throw new Error('云端档案格式异常，已停止同步，不会覆盖原文件。');
+  }
 }
 
 // ==================== Local Disk File Auto-Sync ====================

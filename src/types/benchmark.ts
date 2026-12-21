@@ -257,6 +257,9 @@ export interface AccountSession {
   mode: AccountMode;
   userId: string; // 'guest' when mode === 'guest'
   displayName: string;
+  avatarUrl?: string;
+  githubId?: number;
+  syncedProfileAt?: string;
   syncProvider: SyncProvider;
   gistId?: string;
   githubToken?: string; // Stored only locally in browser; NEVER exported
@@ -266,6 +269,7 @@ export interface AccountSession {
 export interface KnownAccountSummary {
   userId: string;
   displayName: string;
+  avatarUrl?: string;
   syncProvider: SyncProvider;
   gistId?: string;
   lastActiveAt: string;

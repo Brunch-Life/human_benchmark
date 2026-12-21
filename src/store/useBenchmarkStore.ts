@@ -34,6 +34,13 @@ import {
   migrateArchiveToProfile,
   pickPeerColor,
 } from '../engine/exportBundle';
+import {
+  beginGitHubOAuthLogin,
+  completeGitHubOAuthCallback,
+  extractOAuthParamsFromSearch,
+  fetchOAuthConfig,
+  type OAuthPublicConfig,
+} from '../engine/githubOAuth';
 import { scoreResponse } from '../engine/scoring';
 import type {
   AccountSession,
@@ -75,11 +82,14 @@ const DEFAULT_GUEST_ACCOUNT: AccountSession = {
   syncProvider: 'local',
 };
 
-function userProfileKey(userId: string): string {
+// Numeric GitHub identities must never share storage with a same-named local user.
+function userProfileKey(userId: string, githubId?: number): string {
+  if (githubId) return `hb_github_profile_v2::${githubId}`;
   return `hb_user_profile_v2::${sanitizeUserId(userId)}`;
 }
 
-function userSessionKey(userId: string): string {
+function userSessionKey(userId: string, githubId?: number): string {
+  if (githubId) return `hb_github_session_v2::${githubId}`;
   return `hb_user_session_v2::${sanitizeUserId(userId)}`;
 }
 
@@ -160,8 +170,8 @@ function loadGuestProfile(bundle: QuestionBankBundle): UserProfile {
   return migrateArchiveToProfile(localProfile, bundle) ?? createFreshProfile(bundle, '访客');
 }
 
-function loadUserProfile(bundle: QuestionBankBundle, userId: string, displayName: string): UserProfile {
-  const raw = safeReadJson<unknown>(userProfileKey(userId), null);
+function loadUserProfile(bundle: QuestionBankBundle, userId: string, displayName: string, githubId?: number): UserProfile {
+  const raw = safeReadJson<unknown>(userProfileKey(userId, githubId), null);
   if (raw) {
     const migrated = migrateArchiveToProfile(raw, bundle);
     if (migrated) return migrated;
@@ -255,7 +265,7 @@ export function useBenchmarkStore() {
       null
     );
     if (savedAcct && savedAcct.mode === 'user' && savedAcct.userId) {
-      return loadUserProfile(bundle, savedAcct.userId, savedAcct.displayName);
+      return loadUserProfile(bundle, savedAcct.userId, savedAcct.displayName, savedAcct.githubId);
     }
     return loadGuestProfile(bundle);
   });
@@ -267,7 +277,7 @@ export function useBenchmarkStore() {
     );
     const key =
       savedAcct && savedAcct.mode === 'user' && savedAcct.userId
-        ? userSessionKey(savedAcct.userId)
+        ? userSessionKey(savedAcct.userId, savedAcct.githubId)
         : GUEST_STORAGE_KEYS.session;
     return safeReadJson<ActiveSession | null>(key, null);
   });
@@ -285,6 +295,13 @@ export function useBenchmarkStore() {
     });
   });
 
+  const [oauthConfig, setOAuthConfig] = useState<OAuthPublicConfig | null>(null);
+  const [oauthBusy, setOAuthBusy] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.has('code') || params.has('error');
+  });
+  const [oauthBanner, setOAuthBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const handledRef = useRef(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(
@@ -292,17 +309,19 @@ export function useBenchmarkStore() {
   );
   const [syncFileName, setSyncFileName] = useState<string | null>(null);
   const fileHandleRef = useRef<LocalFileHandle | null>(null);
-  const lastPushedUpdatedAtRef = useRef<string | null>(null);
+  // Mount (including StrictMode replay) must not push stale cached data.
+  const lastPushedUpdatedAtRef = useRef<string | null>(profile.updatedAt);
   const skipNextAutoSyncRef = useRef<boolean>(true);
 
   const upsertKnownAccount = useCallback((acct: AccountSession) => {
     if (acct.mode !== 'user') return;
     setKnownAccounts((prev) => {
-      const rest = prev.filter((a) => a.userId !== acct.userId);
+      const rest = prev.filter((a) => a.userId !== acct.userId || a.syncProvider !== acct.syncProvider);
       return [
         {
           userId: acct.userId,
           displayName: acct.displayName,
+          avatarUrl: acct.avatarUrl,
           syncProvider: acct.syncProvider,
           gistId: acct.gistId,
           lastActiveAt: new Date().toISOString(),
@@ -314,7 +333,8 @@ export function useBenchmarkStore() {
 
   // Persist account metadata & known accounts
   useEffect(() => {
-    safeWriteJson(SHARED_STORAGE_KEYS.accountSession, accountSession);
+    if (accountSession.mode === 'guest') localStorage.removeItem(SHARED_STORAGE_KEYS.accountSession);
+    else safeWriteJson(SHARED_STORAGE_KEYS.accountSession, accountSession);
   }, [accountSession]);
 
   useEffect(() => {
@@ -327,22 +347,22 @@ export function useBenchmarkStore() {
       writeProfileCookies(profile, bundle);
       safeWriteJson(GUEST_STORAGE_KEYS.profile, profile);
     } else {
-      safeWriteJson(userProfileKey(accountSession.userId), profile);
+      safeWriteJson(userProfileKey(accountSession.userId, accountSession.githubId), profile);
     }
-  }, [profile, bundle, accountSession.mode, accountSession.userId]);
+  }, [profile, bundle, accountSession.mode, accountSession.userId, accountSession.githubId]);
 
   // Persist active exam session into isolated Guest OR User namespace
   useEffect(() => {
     const key =
       accountSession.mode === 'guest'
         ? GUEST_STORAGE_KEYS.session
-        : userSessionKey(accountSession.userId);
+        : userSessionKey(accountSession.userId, accountSession.githubId);
     if (activeSession) {
       safeWriteJson(key, activeSession);
     } else {
       localStorage.removeItem(key);
     }
-  }, [activeSession, accountSession.mode, accountSession.userId]);
+  }, [activeSession, accountSession.mode, accountSession.userId, accountSession.githubId]);
 
   useEffect(() => {
     safeWriteJson(SHARED_STORAGE_KEYS.peers, peers);
@@ -396,7 +416,8 @@ export function useBenchmarkStore() {
           lastPushedUpdatedAtRef.current = profile.updatedAt;
           setSyncStatus('synced');
           setLastSyncedAt(res.updatedAt);
-          setAccountSession((prev) => ({ ...prev, lastSyncedAt: res.updatedAt }));
+          setAccountSession(prev => prev.gistId === accountSession.gistId
+            ? { ...prev, lastSyncedAt: res.updatedAt, syncedProfileAt: profile.updatedAt } : prev);
         } catch (err) {
           setSyncStatus('error');
           setSyncError((err as Error).message);
@@ -436,8 +457,8 @@ export function useBenchmarkStore() {
       setActiveSession(null);
       setProfile(createFreshProfile(bundle, '访客'));
     } else {
-      localStorage.removeItem(userProfileKey(accountSession.userId));
-      localStorage.removeItem(userSessionKey(accountSession.userId));
+      localStorage.removeItem(userProfileKey(accountSession.userId, accountSession.githubId));
+      localStorage.removeItem(userSessionKey(accountSession.userId, accountSession.githubId));
       setActiveSession(null);
       setProfile(createFreshProfile(bundle, accountSession.displayName));
     }
@@ -446,92 +467,86 @@ export function useBenchmarkStore() {
   // ==================== Account Management ====================
 
   const loginCloudAccount = useCallback(
-    async (params: {
-      userId: string;
-      displayName: string;
-      token: string;
-      gistId?: string;
-      mergeGuestProgress: boolean;
-    }): Promise<{ ok: boolean; message: string }> => {
-      const uid = sanitizeUserId(params.userId);
-      const display = params.displayName.trim() || params.userId.trim() || uid;
-      const token = params.token.trim();
-      if (!token) return { ok: false, message: '请输入 GitHub Gist Token。' };
-
-      setSyncStatus('syncing');
-      setSyncError(null);
-      try {
-        const guestSnap =
-          accountSession.mode === 'guest' ? profile : loadGuestProfile(bundle);
-        const existingLocal = loadUserProfile(bundle, uid, display);
-        const candidateBase = params.mergeGuestProgress
-          ? mergeGuestIntoTarget(existingLocal, guestSnap, bundle)
-          : existingLocal;
-        const candidateArchive = buildFullProfileArchive(candidateBase, bundle, uid);
-
-        const conn = await connectOrCreateCloudGist(
-          token,
-          uid,
-          candidateArchive,
-          params.gistId
-        );
-
-        let finalProfile = candidateBase;
-        if (!conn.createdNew && conn.remoteArchive) {
-          const remoteMigrated = migrateArchiveToProfile(conn.remoteArchive, bundle);
-          if (remoteMigrated) {
-            finalProfile = params.mergeGuestProgress
-              ? mergeGuestIntoTarget(remoteMigrated, guestSnap, bundle)
-              : remoteMigrated;
-          }
+    async (identity: Awaited<ReturnType<typeof completeGitHubOAuthCallback>>) => {
+      const { userId, githubId, displayName, accessToken, avatarUrl, mergeGuest } = identity;
+      const reauthorizing = accountSession.syncProvider === 'github_gist';
+      if (reauthorizing && accountSession.githubId && accountSession.githubId !== githubId) {
+        throw new Error('授权账号与当前 GitHub 账号不一致。请切回访客后再换号。');
+      }
+      const local = loadUserProfile(bundle, userId, displayName, githubId);
+      const guest = mergeGuest
+        ? (accountSession.mode === 'guest' ? profile : loadGuestProfile(bundle))
+        : null;
+      // Never seed a new Gist from a local account with the same login.
+      const base = { ...local, displayName };
+      let next = guest ? mergeGuestIntoTarget(base, guest, bundle) : base;
+      const conn = await connectOrCreateCloudGist(
+        accessToken, userId, buildFullProfileArchive(next, bundle, userId)
+      );
+      if (!conn.createdNew) {
+        const remote = migrateArchiveToProfile(conn.remoteArchive, bundle);
+        if (!remote) throw new Error('无法读取云端档案，已停止同步。');
+        remote.displayName = conn.remoteArchive?.displayName?.trim() || displayName;
+        next = remote;
+        // A revoked token may have left answers on this device that never reached GitHub.
+        if (reauthorizing && accountSession.githubId === githubId &&
+            accountSession.syncedProfileAt !== local.updatedAt) {
+          next = mergeGuestIntoTarget(next, local, bundle);
         }
-
-        const now = new Date().toISOString();
-        const nextAcct: AccountSession = {
-          mode: 'user',
-          userId: uid,
-          displayName: finalProfile.displayName || display,
-          syncProvider: 'github_gist',
-          gistId: conn.gistId,
-          githubToken: token,
-          lastSyncedAt: now,
-        };
-
-        // Ensure cloud has latest merged state if we merged guest progress
-        if (params.mergeGuestProgress && !conn.createdNew) {
+        if (guest) next = mergeGuestIntoTarget(next, guest, bundle);
+        if (next !== remote) {
           await pushArchiveToCloudGist(
-            token,
-            conn.gistId,
-            uid,
-            buildFullProfileArchive(finalProfile, bundle, uid)
+            accessToken, conn.gistId, userId, buildFullProfileArchive(next, bundle, userId)
           );
         }
-
-        skipNextAutoSyncRef.current = true;
-        lastPushedUpdatedAtRef.current = finalProfile.updatedAt;
-        safeWriteJson(userProfileKey(uid), finalProfile);
-        setAccountSession(nextAcct);
-        upsertKnownAccount(nextAcct);
-        setProfile(finalProfile);
-        setActiveSession(safeReadJson<ActiveSession | null>(userSessionKey(uid), null));
-        setSyncStatus('synced');
-        setLastSyncedAt(now);
-
-        return {
-          ok: true,
-          message: conn.createdNew
-            ? `已创建私密云端档案（Gist: ${conn.gistId.slice(0, 8)}…），此后每次作答自动永久同步。`
-            : `已连接云端档案并恢复进度（${finalProfile.history.length} 条流水，Gist: ${conn.gistId.slice(0, 8)}…）。`,
-        };
-      } catch (err) {
-        setSyncStatus('error');
-        const msg = (err as Error).message;
-        setSyncError(msg);
-        return { ok: false, message: msg };
       }
+
+      const now = new Date().toISOString();
+      const nextAcct: AccountSession = {
+        mode: 'user', userId, githubId, avatarUrl, displayName: next.displayName,
+        syncProvider: 'github_gist', gistId: conn.gistId, githubToken: accessToken,
+        lastSyncedAt: now, syncedProfileAt: next.updatedAt,
+      };
+      fileHandleRef.current = null;
+      setSyncFileName(null);
+      skipNextAutoSyncRef.current = true;
+      lastPushedUpdatedAtRef.current = next.updatedAt;
+      setAccountSession(nextAcct);
+      upsertKnownAccount(nextAcct);
+      setProfile(next);
+      setActiveSession(safeReadJson<ActiveSession | null>(userSessionKey(userId, githubId), null));
+      setSyncStatus('synced');
+      setSyncError(null);
+      setLastSyncedAt(now);
+      return `已登录 GitHub @${userId}，已${conn.createdNew ? '创建' : '恢复'}云端档案（${next.history.length} 条作答）。`;
     },
-    [accountSession.mode, profile, bundle, upsertKnownAccount]
+    [accountSession, profile, bundle, upsertKnownAccount]
   );
+
+  const startGitHubOAuth = useCallback(async (mergeGuestProgress: boolean) => {
+    if (!oauthConfig?.configured) throw new Error('本站尚未配置 GitHub 登录。');
+    await beginGitHubOAuthLogin(oauthConfig, mergeGuestProgress);
+  }, [oauthConfig]);
+
+  useEffect(() => {
+    if (handledRef.current) return;
+    handledRef.current = true;
+    const params = extractOAuthParamsFromSearch(window.location.search);
+    const config = fetchOAuthConfig();
+    void config.then(setOAuthConfig);
+    if (params.code === null && params.error === null) return;
+
+    void completeGitHubOAuthCallback(config, params)
+      .then(loginCloudAccount)
+      .then(text => setOAuthBanner({ ok: true, text }))
+      .catch(error => setOAuthBanner({
+        ok: false,
+        text: error instanceof TypeError || error instanceof DOMException
+          ? '登录服务暂不可用，请检查网络后重试。'
+          : error.message,
+      }))
+      .finally(() => setOAuthBusy(false));
+  }, [loginCloudAccount]);
 
   const loginLocalAccount = useCallback(
     (params: { userId: string; displayName: string; mergeGuestProgress: boolean }) => {
@@ -551,6 +566,10 @@ export function useBenchmarkStore() {
         syncProvider: 'local',
       };
       skipNextAutoSyncRef.current = true;
+      fileHandleRef.current = null;
+      setSyncFileName(null);
+      setLastSyncedAt(null);
+      setOAuthBanner(null);
       safeWriteJson(userProfileKey(uid), nextProf);
       setAccountSession(nextAcct);
       upsertKnownAccount(nextAcct);
@@ -567,6 +586,8 @@ export function useBenchmarkStore() {
     skipNextAutoSyncRef.current = true;
     fileHandleRef.current = null;
     setSyncFileName(null);
+    setOAuthBanner(null);
+    setLastSyncedAt(null);
     setAccountSession(DEFAULT_GUEST_ACCOUNT);
     setProfile(loadGuestProfile(bundle));
     setActiveSession(safeReadJson<ActiveSession | null>(GUEST_STORAGE_KEYS.session, null));
@@ -596,8 +617,9 @@ export function useBenchmarkStore() {
       lastPushedUpdatedAtRef.current = profile.updatedAt;
       setSyncStatus('synced');
       setLastSyncedAt(res.updatedAt);
-      setAccountSession((prev) => ({ ...prev, lastSyncedAt: res.updatedAt }));
-      return { ok: true, message: '已立即推送最新档案至私密 GitHub Gist。' };
+      setAccountSession(prev => prev.gistId === accountSession.gistId
+        ? { ...prev, lastSyncedAt: res.updatedAt, syncedProfileAt: profile.updatedAt } : prev);
+      return { ok: true, message: '已推送最新档案至 GitHub Secret Gist。' };
     } catch (err) {
       const msg = (err as Error).message;
       setSyncStatus('error');
@@ -635,8 +657,10 @@ export function useBenchmarkStore() {
       skipNextAutoSyncRef.current = true;
       lastPushedUpdatedAtRef.current = migrated.updatedAt;
       setProfile(migrated);
+      const now = new Date().toISOString();
+      setAccountSession(prev => ({ ...prev, lastSyncedAt: now, syncedProfileAt: migrated.updatedAt }));
       setSyncStatus('synced');
-      setLastSyncedAt(new Date().toISOString());
+      setLastSyncedAt(now);
       return { ok: true, message: `已从云端恢复 ${migrated.history.length} 条答题记录。` };
     } catch (err) {
       const msg = (err as Error).message;
@@ -1216,7 +1240,11 @@ export function useBenchmarkStore() {
     setLlmConfig,
     updateProfileMeta,
     resetProfile,
-    loginCloudAccount,
+    oauthConfig,
+    oauthBusy,
+    oauthBanner,
+    startGitHubOAuth,
+    dismissOAuthBanner: () => setOAuthBanner(null),
     loginLocalAccount,
     switchToGuest,
     syncCloudNow,

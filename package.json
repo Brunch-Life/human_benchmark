@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "audit": "node scripts/audit_bank.mjs",
     "pull-archive": "node scripts/pull_my_archive.mjs",
+    "deploy-oauth": "node scripts/deploy_oauth.mjs",
     "test": "vitest run"
   },
   "dependencies": {

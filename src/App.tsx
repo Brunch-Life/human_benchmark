@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   RefreshCw,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { useBenchmarkStore } from './store/useBenchmarkStore';
 import { DashboardView } from './components/DashboardView';
@@ -27,16 +28,8 @@ export default function App() {
   const [surveyOpen, setSurveyOpen] = useState(false);
   const [llmOpen, setLlmOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [urlSeed, setUrlSeed] = useState<string | undefined>(undefined);
+  const urlSeed = new URLSearchParams(window.location.search).get('seed') || undefined;
   const [updateAvailable, setUpdateAvailable] = useState(false);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const seed = params.get('seed');
-    if (seed) {
-      setUrlSeed(seed);
-    }
-  }, []);
 
   // Silent hot-update check (never interrupts active quiz session)
   useEffect(() => {
@@ -104,7 +97,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur-md">
+      <header inert={store.oauthBusy} className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <button
             type="button"
@@ -192,6 +185,8 @@ export default function App() {
             )}
             <button
               type="button"
+              disabled={store.oauthBusy}
+              aria-label="账号与登录"
               onClick={() => setAccountOpen(true)}
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
                 store.accountSession.mode === 'user'
@@ -200,10 +195,11 @@ export default function App() {
                     : 'border-emerald-200 bg-emerald-50 text-emerald-800'
                   : 'border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100'
               }`}
-              title="切换个人永久账号或保持访客隔离模式"
+              title="管理账号与同步"
             >
-              {store.accountSession.mode === 'user' &&
-              store.accountSession.syncProvider === 'github_gist' ? (
+              {store.accountSession.mode === 'user' && store.accountSession.avatarUrl ? (
+                <img src={store.accountSession.avatarUrl} referrerPolicy="no-referrer" alt="" className="h-4 w-4 rounded-full" />
+              ) : store.accountSession.syncProvider === 'github_gist' ? (
                 <Cloud className="h-3.5 w-3.5" />
               ) : (
                 <UserCheck className="h-3.5 w-3.5" />
@@ -243,9 +239,25 @@ export default function App() {
         </div>
       </header>
 
+      {(store.oauthBusy || store.oauthBanner) && (
+        <div
+          role={store.oauthBanner?.ok === false ? 'alert' : 'status'}
+          className={`flex items-center justify-center gap-3 px-4 py-2 text-sm ${
+            store.oauthBanner?.ok === false ? 'bg-rose-50 text-rose-800' : 'bg-indigo-50 text-indigo-900'
+          }`}
+        >
+          {store.oauthBusy ? '正在完成 GitHub 登录并同步档案…' : store.oauthBanner?.text}
+          {!store.oauthBusy && (
+            <button type="button" aria-label="关闭登录提示" onClick={store.dismissOAuthBanner}>
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
-        {tab === 'dashboard' && (
+        {!store.oauthBusy && tab === 'dashboard' && (
           <DashboardView
             bundle={store.bundle}
             profile={store.profile}
@@ -312,7 +324,7 @@ export default function App() {
       </main>
 
       <footer className="border-t border-slate-200 bg-white py-4 text-center text-[11px] text-slate-500">
-        Human Benchmark v{store.bundle.ontology.version} · 零服务器存储 · 分数与能力进度仅保存在你自己的浏览器 Cookie 中（多人互不干扰）
+        Human Benchmark v{store.bundle.ontology.version} · 访客进度保存在本浏览器 · 可选 GitHub Gist 云同步或本地备份
       </footer>
 
       <SurveyMethodologyModal open={surveyOpen} onClose={() => setSurveyOpen(false)} />
@@ -332,7 +344,8 @@ export default function App() {
         syncError={store.syncError}
         lastSyncedAt={store.lastSyncedAt}
         syncFileName={store.syncFileName}
-        onLoginCloud={store.loginCloudAccount}
+        oauthConfig={store.oauthConfig}
+        onStartGitHubOAuth={store.startGitHubOAuth}
         onLoginLocal={store.loginLocalAccount}
         onSwitchToGuest={store.switchToGuest}
         onSyncCloudNow={store.syncCloudNow}

@@ -5,6 +5,7 @@ import {
   CloudOff,
   Download,
   FolderSync,
+  Github,
   HardDrive,
   Loader2,
   LogOut,
@@ -14,6 +15,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import type { OAuthPublicConfig } from '../engine/githubOAuth';
 import { isFileSystemSyncSupported } from '../engine/accountSync';
 import {
   buildFullProfileArchive,
@@ -37,13 +39,8 @@ interface AccountModalProps {
   syncError: string | null;
   lastSyncedAt: string | null;
   syncFileName: string | null;
-  onLoginCloud: (params: {
-    userId: string;
-    displayName: string;
-    token: string;
-    gistId?: string;
-    mergeGuestProgress: boolean;
-  }) => Promise<{ ok: boolean; message: string }>;
+  oauthConfig: OAuthPublicConfig | null;
+  onStartGitHubOAuth: (mergeGuest: boolean) => Promise<void>;
   onLoginLocal: (params: {
     userId: string;
     displayName: string;
@@ -70,7 +67,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   syncError,
   lastSyncedAt,
   syncFileName,
-  onLoginCloud,
+  oauthConfig,
+  onStartGitHubOAuth,
   onLoginLocal,
   onSwitchToGuest,
   onSyncCloudNow,
@@ -84,13 +82,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'cloud' | 'local'>('cloud');
   const [userId, setUserId] = useState(
-    accountSession.mode === 'user' ? accountSession.userId : 'brunch-life'
+    accountSession.mode === 'user' && accountSession.syncProvider === 'local' ? accountSession.userId : ''
   );
   const [displayName, setDisplayName] = useState(
-    accountSession.mode === 'user' ? accountSession.displayName : '我'
+    accountSession.syncProvider === 'local' && accountSession.mode === 'user' ? accountSession.displayName : '我'
   );
-  const [token, setToken] = useState(accountSession.githubToken ?? '');
-  const [gistId, setGistId] = useState(accountSession.gistId ?? '');
   const [mergeGuest, setMergeGuest] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -100,18 +96,19 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
   const fsSupported = isFileSystemSyncSupported();
 
+  const cloud = accountSession.mode === 'user' && accountSession.syncProvider === 'github_gist';
+  const localAccounts = knownAccounts.filter(a => a.syncProvider === 'local');
+
   const handleCloudConnect = async () => {
     setBusy(true);
     setNotice(null);
-    const res = await onLoginCloud({
-      userId,
-      displayName,
-      token,
-      gistId: gistId.trim() || undefined,
-      mergeGuestProgress: mergeGuest,
-    });
-    setNotice({ ok: res.ok, text: res.message });
-    setBusy(false);
+    try {
+      await onStartGitHubOAuth(!cloud && mergeGuest);
+    } catch {
+      setNotice({ ok: false, text: '无法启动 GitHub 登录，请使用 HTTPS 并允许浏览器存储。' });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleLocalLogin = (uid = userId, name = displayName) => {
@@ -145,10 +142,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <UserCheck className="h-5 w-5 text-indigo-600" />
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                账号系统 & 永久档案（访客隔离）
+                账号与进度
               </h2>
               <p className="text-[11px] text-slate-500">
-                默认访客模式仅存各自浏览器 Cookie，不影响正在答题的同学/师兄
+                无需注册即可答题。访客进度保存在本浏览器。
               </p>
             </div>
           </div>
@@ -170,7 +167,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           }`}
         >
           <div className="flex items-center gap-2">
-            {accountSession.mode === 'user' ? (
+            {cloud && accountSession.avatarUrl ? (
+              <img src={accountSession.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-9 w-9 rounded-full" />
+            ) : accountSession.mode === 'user' ? (
               <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
             ) : (
               <CloudOff className="h-4 w-4 text-slate-500 shrink-0" />
@@ -179,17 +178,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               <div className="font-bold">
                 当前身份：
                 {accountSession.mode === 'user'
-                  ? `${accountSession.displayName} (${accountSession.userId})`
+                  ? `${accountSession.displayName} (${cloud ? '@' : ''}${accountSession.userId})`
                   : '访客模式（Cookie 本地保存）'}
               </div>
               <div className="text-[11px] opacity-80">
                 {accountSession.mode === 'user' &&
                 accountSession.syncProvider === 'github_gist'
                   ? syncStatus === 'syncing'
-                    ? '正在同步至私密 GitHub Gist…'
+                    ? '正在同步至 GitHub Gist…'
                     : syncStatus === 'error'
                       ? `同步异常：${syncError}`
-                      : `云端私密 Gist 已连接${lastSyncedAt ? ` · 上次同步 ${lastSyncedAt.slice(11, 19)}` : ''}`
+                      : `Secret Gist 已连接${lastSyncedAt ? ` · 上次同步 ${new Date(lastSyncedAt).toLocaleString()}` : ''}`
                   : syncFileName
                     ? `已绑定自动落盘文件：${syncFileName}`
                     : `本地流水 ${profile.history.length} 条 · 快照 ${(profile.milestones ?? []).length} 个`}
@@ -200,9 +199,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           {accountSession.mode === 'user' && (
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
                 onSwitchToGuest();
-                setNotice({ ok: true, text: '已切回独立访客模式，你的个人账号数据已安全隔离。' });
+                setNotice({ ok: true, text: '已切回访客，个人进度仍保留在本机。' });
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
             >
@@ -271,7 +271,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             }`}
           >
             <Cloud className="h-3.5 w-3.5 text-indigo-600" />
-            云端永久账号 (GitHub 私密 Gist)
+            GitHub 云同步
           </button>
           <button
             type="button"
@@ -293,80 +293,38 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               <div className="flex items-start gap-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 text-indigo-950">
                 <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-indigo-600" />
                 <p className="leading-relaxed">
-                  无需自建后端！档案存入你个人账号下的 <strong>Secret Gist（完全私密，师兄不可见，且自带 Git 版本历史永不丢失）</strong>。
-                  Token 仅保存在你当前浏览器，永远不会写入导出文件。
+                  档案保存到你账号下的 <strong>Secret Gist</strong>，有版本历史，不公开列出，
+                  但<strong>拿到链接的人也能查看</strong>。GitHub 的 <code>gist</code> 权限可读写你的所有
+                  Gist，不限于这份档案；不申请仓库权限。
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    账号 ID（英文/数字）
-                  </label>
+              {!cloud && (
+                <label className="flex cursor-pointer items-center gap-2 text-slate-700">
                   <input
-                    value={userId}
-                    onChange={(e) => setUserId(e.target.value)}
-                    placeholder="brunch-life"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-indigo-400 focus:outline-none"
+                    type="checkbox"
+                    checked={mergeGuest}
+                    onChange={e => setMergeGuest(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600"
                   />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    显示昵称
-                  </label>
-                  <input
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="例如：具身小陈"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-indigo-400 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  GitHub Personal Access Token（仅需勾选 <code className="font-mono">gist</code> 权限）
+                  登录时合并本机访客的作答记录（取消勾选则不上传访客进度）
                 </label>
-                <input
-                  type="password"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder="ghp_... 或 github_pat_..."
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-indigo-400 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Gist ID（可选，留空将自动查找或创建你的私密档案）
-                </label>
-                <input
-                  value={gistId}
-                  onChange={(e) => setGistId(e.target.value)}
-                  placeholder="留空即可自动管理"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs focus:border-indigo-400 focus:outline-none"
-                />
-              </div>
-
-              <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={mergeGuest}
-                  onChange={(e) => setMergeGuest(e.target.checked)}
-                  className="rounded border-slate-300 text-indigo-600"
-                />
-                登录时合并当前访客模式下已作答的记录（不勾选则完全隔离）
-              </label>
-
+              )}
               <button
                 type="button"
-                disabled={busy || !token.trim() || !userId.trim()}
+                disabled={busy || syncStatus === 'syncing' || !oauthConfig?.configured}
                 onClick={handleCloudConnect}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-40"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                登录 / 创建私密云端档案并开启自动同步
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Github className="h-4 w-4" />}
+                {cloud ? '重新通过 GitHub 授权' : '使用 GitHub 一键授权登录'}
               </button>
+              <p className="leading-relaxed text-slate-500">
+                {oauthConfig === null ? '正在检查登录配置…' : !oauthConfig.configured ? (
+                  <>GitHub 登录暂不可用。你可以继续以访客身份答题，或切换到「本地账号 & 硬盘落盘」。
+                    站长可运行 <code>pnpm run deploy-oauth</code> 配置登录并发布。</>
+                ) : '登录凭据保存在本机浏览器，不会写入导出档案。公用设备建议使用访客模式。'}
+              </p>
             </>
           ) : (
             <>
@@ -415,12 +373,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 启用 / 切换此本地账号（与访客 Cookie 隔离）
               </button>
 
-              {knownAccounts.length > 0 && (
+              {localAccounts.length > 0 && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5">
                   <div className="text-[11px] font-semibold text-slate-500">
                     本机已有账号快捷切换
                   </div>
-                  {knownAccounts.map((a) => (
+                  {localAccounts.map((a) => (
                     <button
                       key={a.userId}
                       type="button"
@@ -431,7 +389,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         {a.displayName} <span className="font-mono text-slate-400">({a.userId})</span>
                       </span>
                       <span className="text-[10px] text-slate-500">
-                        {a.syncProvider === 'github_gist' ? '云端 Gist' : '本地'}
+                        本地
                       </span>
                     </button>
                   ))}

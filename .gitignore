@@ -8,3 +8,5 @@ personal_records/*.json
 .env
 .env.*
 *.local
+workers/github-oauth/.wrangler/
+workers/github-oauth/.dev.vars*
